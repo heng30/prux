@@ -783,12 +783,15 @@ impl GuiApp {
             });
         }
 
-        entries.push(Entry {
-            label: "Browse…".into(),
-            detail: "Open the system picker".into(),
-            action: Action::BrowseCwd,
-            ..Entry::default()
-        });
+        entries.insert(
+            0,
+            Entry {
+                label: "Browse…".into(),
+                detail: "Open the system picker".into(),
+                action: Action::BrowseCwd,
+                ..Entry::default()
+            },
+        );
 
         let mut list = List::new("Working directory", entries);
         list.hint = Some("↑↓ select · Enter confirm · Esc close".to_string());
