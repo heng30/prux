@@ -706,7 +706,14 @@ impl App {
 
         let tmp_for_image = std::env::temp_dir();
         if let Some(path) = read_clipboard_image(&tmp_for_image) {
-            self.editor.insert_text(&path);
+            // "@路径" 才会在提交时被 expand_at_image_refs 展开成图片附件；
+            // bash 模式那一行是 shell 命令，加 @ 会破坏路径
+            let text = if self.is_bash_mode() {
+                path
+            } else {
+                format!("@{path}")
+            };
+            self.editor.insert_text(&text);
             self.dirty = true;
             return;
         }
