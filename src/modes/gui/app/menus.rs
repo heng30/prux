@@ -988,13 +988,15 @@ impl GuiApp {
 
     /// 重读会话列表：目录列举留在主线程（只看 mtime），
     /// 逐条整文件解析交给后台线程，这里起一个轮询任务把就绪的条目填回来。
+    ///
+    /// 已有行时不清空也不逐批替换：清空再一条条补回来会让侧栏整块闪一下
+    /// （新会话落盘、改名、切会话都会走到这里），等整批读完再一次性换掉。
     pub(super) fn reload_sessions(&mut self, cx: &mut Context<Self>) {
         let cwd = self.cwd();
         if let Some(mut loader) = self.sessions_loader.take() {
             loader.cancel();
         }
 
-        self.sessions.clear();
         self.sessions_loading = true;
         self.sessions_loader = Some(ProgressiveMetas::start(sidebar::paths(&cwd)));
 
@@ -1005,11 +1007,14 @@ impl GuiApp {
                     .await;
 
                 let more = this.update(cx, |app, cx| {
-                    if app.sessions_loader.as_mut().map(|l| l.drain()).unwrap_or(0) > 0 {
+                    let drained = app.sessions_loader.as_mut().map(|l| l.drain()).unwrap_or(0) > 0;
+                    let loading = app.sessions_loader.as_ref().is_some_and(|l| l.is_loading());
+                    // 列表本来就空（首次加载）时逐条补，看得见进度；已有行时等整批读完再换
+                    if drained && (app.sessions.is_empty() || !loading) {
                         app.refresh_session_rows();
                         cx.notify();
                     }
-                    app.sessions_loader.as_ref().is_some_and(|l| l.is_loading())
+                    loading
                 });
 
                 if !more.unwrap_or(false) {
