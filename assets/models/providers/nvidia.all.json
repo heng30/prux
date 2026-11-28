@@ -1,98 +1,5 @@
 [
   {
-    "id": "deepseek-ai/deepseek-v4.1-flash",
-    "name": "DeepSeek V4.1 Flash",
-    "api": "openai-completions",
-    "provider": "nvidia",
-    "baseUrl": "https://integrate.api.nvidia.com/v1",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 1000000,
-    "maxTokens": 384000,
-    "headers": {
-      "NVCF-POLL-SECONDS": "3600"
-    },
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsReasoningEffort": false,
-      "maxTokensField": "max_tokens",
-      "supportsLongCacheRetention": false,
-      "supportsStrictMode": false,
-      "requiresReasoningContentOnAssistantMessages": true,
-      "thinkingFormat": "deepseek"
-    },
-    "thinkingLevelMap": {
-      "minimal": null,
-      "low": null,
-      "medium": null,
-      "high": "high",
-      "max": "max"
-    },
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  {
-    "id": "google/diffusiongemma-26b-a4b-it",
-    "name": "DiffusionGemma 26B A4B IT",
-    "api": "openai-completions",
-    "provider": "nvidia",
-    "baseUrl": "https://integrate.api.nvidia.com/v1",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 250000,
-    "maxTokens": 32768,
-    "headers": {
-      "NVCF-POLL-SECONDS": "3600"
-    },
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsReasoningEffort": false,
-      "maxTokensField": "max_tokens",
-      "supportsLongCacheRetention": false,
-      "supportsStrictMode": false
-    },
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  {
     "id": "google/gemma-3-12b-it",
     "name": "Gemma 3 12B IT",
     "api": "openai-completions",
@@ -116,7 +23,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsReasoningEffort": false,
       "maxTokensField": "max_tokens",
       "supportsLongCacheRetention": false,
@@ -158,91 +64,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsReasoningEffort": false,
-      "maxTokensField": "max_tokens",
-      "supportsLongCacheRetention": false,
-      "supportsStrictMode": false
-    },
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  {
-    "id": "meta/llama-3.2-90b-vision-instruct",
-    "name": "Llama-3.2-90B-Vision-Instruct",
-    "api": "openai-completions",
-    "provider": "nvidia",
-    "baseUrl": "https://integrate.api.nvidia.com/v1",
-    "reasoning": false,
-    "input": [
-      "text",
-      "image"
-    ],
-    "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 128000,
-    "maxTokens": 8192,
-    "headers": {
-      "NVCF-POLL-SECONDS": "3600"
-    },
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsReasoningEffort": false,
-      "maxTokensField": "max_tokens",
-      "supportsLongCacheRetention": false,
-      "supportsStrictMode": false
-    },
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  {
-    "id": "meta/muse-glimmer-30b",
-    "name": "Muse Glimmer 30B",
-    "api": "openai-completions",
-    "provider": "nvidia",
-    "baseUrl": "https://integrate.api.nvidia.com/v1",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 131072,
-    "maxTokens": 131072,
-    "headers": {
-      "NVCF-POLL-SECONDS": "3600"
-    },
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsReasoningEffort": false,
       "maxTokensField": "max_tokens",
       "supportsLongCacheRetention": false,
@@ -284,80 +105,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsReasoningEffort": false,
-      "maxTokensField": "max_tokens",
-      "supportsLongCacheRetention": false,
-      "supportsStrictMode": false
-    },
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  {
-    "id": "mistralai/mistral-7b-instruct-v0.3",
-    "name": "Mistral-7B-Instruct-v0.3",
-    "api": "openai-completions",
-    "provider": "nvidia",
-    "baseUrl": "https://integrate.api.nvidia.com/v1",
-    "reasoning": false,
-    "input": [
-      "text"
-    ],
-    "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 65536,
-    "maxTokens": 65536,
-    "headers": {
-      "NVCF-POLL-SECONDS": "3600"
-    },
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsReasoningEffort": false,
-      "maxTokensField": "max_tokens",
-      "supportsLongCacheRetention": false,
-      "supportsStrictMode": false
-    },
-    "type": "chat"
-  },
-  {
-    "id": "moonshotai/kimi-k2.6",
-    "name": "Kimi K2.6",
-    "api": "openai-completions",
-    "provider": "nvidia",
-    "baseUrl": "https://integrate.api.nvidia.com/v1",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 262144,
-    "maxTokens": 262144,
-    "headers": {
-      "NVCF-POLL-SECONDS": "3600"
-    },
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsReasoningEffort": false,
       "maxTokensField": "max_tokens",
       "supportsLongCacheRetention": false,
@@ -399,7 +146,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsReasoningEffort": false,
       "maxTokensField": "max_tokens",
       "supportsLongCacheRetention": false,
@@ -414,68 +160,6 @@
           "jpegQuality": 80
         }
       }
-    },
-    "type": "chat"
-  },
-  {
-    "id": "nvidia/llama-3.1-nemotron-70b-instruct",
-    "name": "Llama 3.1 Nemotron 70B Instruct",
-    "api": "openai-completions",
-    "provider": "nvidia",
-    "baseUrl": "https://integrate.api.nvidia.com/v1",
-    "reasoning": false,
-    "input": [
-      "text"
-    ],
-    "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 128000,
-    "maxTokens": 8192,
-    "headers": {
-      "NVCF-POLL-SECONDS": "3600"
-    },
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsReasoningEffort": false,
-      "maxTokensField": "max_tokens",
-      "supportsLongCacheRetention": false,
-      "supportsStrictMode": false
-    },
-    "type": "chat"
-  },
-  {
-    "id": "nvidia/llama-3.1-nemotron-ultra-253b-v1",
-    "name": "Llama 3.1 Nemotron Ultra 253B",
-    "api": "openai-completions",
-    "provider": "nvidia",
-    "baseUrl": "https://integrate.api.nvidia.com/v1",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 128000,
-    "maxTokens": 16384,
-    "headers": {
-      "NVCF-POLL-SECONDS": "3600"
-    },
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsReasoningEffort": false,
-      "maxTokensField": "max_tokens",
-      "supportsLongCacheRetention": false,
-      "supportsStrictMode": false
     },
     "type": "chat"
   },
@@ -503,7 +187,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsReasoningEffort": false,
       "maxTokensField": "max_tokens",
       "supportsLongCacheRetention": false,
@@ -544,7 +227,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsReasoningEffort": false,
       "maxTokensField": "max_tokens",
       "supportsLongCacheRetention": false,
@@ -575,7 +257,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsReasoningEffort": false,
       "maxTokensField": "max_tokens",
       "supportsLongCacheRetention": false,
@@ -607,7 +288,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsReasoningEffort": false,
       "maxTokensField": "max_tokens",
       "supportsLongCacheRetention": false,
@@ -622,37 +302,6 @@
           "jpegQuality": 80
         }
       }
-    },
-    "type": "chat"
-  },
-  {
-    "id": "openai/gpt-oss-20b",
-    "name": "GPT OSS 20B",
-    "api": "openai-completions",
-    "provider": "nvidia",
-    "baseUrl": "https://integrate.api.nvidia.com/v1",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 131072,
-    "maxTokens": 32768,
-    "headers": {
-      "NVCF-POLL-SECONDS": "3600"
-    },
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsReasoningEffort": false,
-      "maxTokensField": "max_tokens",
-      "supportsLongCacheRetention": false,
-      "supportsStrictMode": false
     },
     "type": "chat"
   },
@@ -679,7 +328,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsReasoningEffort": false,
       "maxTokensField": "max_tokens",
       "supportsLongCacheRetention": false,
@@ -711,7 +359,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsReasoningEffort": false,
       "maxTokensField": "max_tokens",
       "supportsLongCacheRetention": false,
@@ -753,7 +400,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsReasoningEffort": false,
       "maxTokensField": "max_tokens",
       "supportsLongCacheRetention": false,

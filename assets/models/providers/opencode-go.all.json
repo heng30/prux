@@ -19,7 +19,6 @@
     "maxTokens": 131072,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -103,7 +102,6 @@
     "maxTokens": 384000,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens",
       "requiresReasoningContentOnAssistantMessages": true,
@@ -120,7 +118,7 @@
   },
   {
     "id": "deepseek-v4.1-flash",
-    "name": "DeepSeek V4.1 Flash",
+    "name": "DeepSeek V4.1 Flash 1017",
     "api": "openai-completions",
     "provider": "opencode-go",
     "baseUrl": "https://opencode.ai/inference/go/openai/v1",
@@ -148,7 +146,6 @@
     },
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens",
       "requiresReasoningContentOnAssistantMessages": true,
@@ -207,41 +204,6 @@
     "type": "chat"
   },
   {
-    "id": "glm-5.2",
-    "name": "GLM-5.2",
-    "api": "openai-completions",
-    "provider": "opencode-go",
-    "baseUrl": "https://opencode.ai/inference/go/openai/v1",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "cost": {
-      "input": 1.4,
-      "output": 4.4,
-      "cacheRead": 0.26,
-      "cacheWrite": 0
-    },
-    "contextWindow": 1000000,
-    "maxTokens": 131072,
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsStrictMode": true,
-      "maxTokensField": "max_tokens"
-    },
-    "thinkingLevelMap": {
-      "off": null,
-      "minimal": null,
-      "low": null,
-      "medium": null,
-      "high": "high",
-      "xhigh": null,
-      "max": "max"
-    },
-    "type": "chat"
-  },
-  {
     "id": "glm-5.3",
     "name": "GLM-5.3",
     "api": "openai-completions",
@@ -261,7 +223,6 @@
     "maxTokens": 131072,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -297,7 +258,6 @@
     "maxTokens": 131072,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -483,6 +443,42 @@
     "type": "chat"
   },
   {
+    "id": "hungerg-free",
+    "name": "HungerG Free",
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "baseUrl": "https://opencode.ai/inference/go/openai/v1",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1000000,
+    "maxTokens": 65536,
+    "compat": {
+      "supportsStore": false,
+      "supportsStrictMode": true,
+      "maxTokensField": "max_tokens"
+    },
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
     "id": "hy3",
     "name": "Hy3",
     "api": "openai-completions",
@@ -502,7 +498,6 @@
     "maxTokens": 128000,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -538,7 +533,51 @@
     "maxTokens": 65536,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
+      "supportsStrictMode": true,
+      "maxTokensField": "max_tokens"
+    },
+    "thinkingLevelMap": {
+      "off": "none",
+      "minimal": null,
+      "low": null,
+      "medium": null,
+      "high": "high",
+      "xhigh": null,
+      "max": null
+    },
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
+    "id": "hy4-flash-free",
+    "name": "Hy4 flash Free",
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "baseUrl": "https://opencode.ai/inference/go/openai/v1",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1048576,
+    "maxTokens": 65536,
+    "compat": {
+      "supportsStore": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -579,11 +618,10 @@
       "cacheRead": 0.042,
       "cacheWrite": 0
     },
-    "contextWindow": 1024000,
-    "maxTokens": 64000,
+    "contextWindow": 1048576,
+    "maxTokens": 65536,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -618,7 +656,6 @@
     "maxTokens": 131072,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -645,7 +682,6 @@
     "maxTokens": 262144,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -679,10 +715,9 @@
       "cacheWrite": 3
     },
     "contextWindow": 1048576,
-    "maxTokens": 131072,
+    "maxTokens": 1048576,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens",
       "supportsMidConvoSystemMessages": true,
@@ -727,10 +762,9 @@
       "cacheWrite": 2
     },
     "contextWindow": 1048576,
-    "maxTokens": 131072,
+    "maxTokens": 1048576,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens",
       "supportsMidConvoSystemMessages": true,
@@ -758,14 +792,15 @@
     "type": "chat"
   },
   {
-    "id": "longcat-2.0",
-    "name": "LongCat-2.0",
+    "id": "longcat-2.5",
+    "name": "LongCat-2.5",
     "api": "openai-completions",
     "provider": "opencode-go",
     "baseUrl": "https://opencode.ai/inference/go/openai/v1",
     "reasoning": true,
     "input": [
-      "text"
+      "text",
+      "image"
     ],
     "cost": {
       "input": 0.3,
@@ -774,37 +809,9 @@
       "cacheWrite": 0
     },
     "contextWindow": 1000000,
-    "maxTokens": 131072,
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsStrictMode": true,
-      "maxTokensField": "max_tokens"
-    },
-    "type": "chat"
-  },
-  {
-    "id": "longcat-2.5-free",
-    "name": "LongCat 2.5 Free",
-    "api": "openai-completions",
-    "provider": "opencode-go",
-    "baseUrl": "https://opencode.ai/inference/go/openai/v1",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 1000000,
     "maxTokens": 262144,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -817,69 +824,6 @@
           "jpegQuality": 80
         }
       }
-    },
-    "type": "chat"
-  },
-  {
-    "id": "mimo-v2.5",
-    "name": "MiMo V2.5",
-    "api": "openai-completions",
-    "provider": "opencode-go",
-    "baseUrl": "https://opencode.ai/inference/go/openai/v1",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "cost": {
-      "input": 0.14,
-      "output": 0.28,
-      "cacheRead": 0.0028,
-      "cacheWrite": 0
-    },
-    "contextWindow": 1000000,
-    "maxTokens": 128000,
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsStrictMode": true,
-      "maxTokensField": "max_tokens"
-    },
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  {
-    "id": "mimo-v2.5-pro",
-    "name": "MiMo V2.5 Pro",
-    "api": "openai-completions",
-    "provider": "opencode-go",
-    "baseUrl": "https://opencode.ai/inference/go/openai/v1",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "cost": {
-      "input": 0.435,
-      "output": 0.87,
-      "cacheRead": 0.003625,
-      "cacheWrite": 0
-    },
-    "contextWindow": 1048576,
-    "maxTokens": 128000,
-    "compat": {
-      "supportsStore": false,
-      "supportsDeveloperRole": false,
-      "supportsStrictMode": true,
-      "maxTokensField": "max_tokens"
     },
     "type": "chat"
   },
@@ -904,7 +848,6 @@
     "maxTokens": 131072,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -941,7 +884,6 @@
     "maxTokens": 131072,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -1018,7 +960,6 @@
     "maxTokens": 512000,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },
@@ -1235,6 +1176,37 @@
     "type": "chat"
   },
   {
+    "id": "qwen4-max",
+    "name": "Qwen4 Max",
+    "api": "anthropic-messages",
+    "provider": "opencode-go",
+    "baseUrl": "https://opencode.ai/inference/go/anthropic",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "cost": {
+      "input": 1.5,
+      "output": 4.5,
+      "cacheRead": 0.075,
+      "cacheWrite": 1.875
+    },
+    "contextWindow": 1000000,
+    "maxTokens": 262144,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
     "id": "step-5-preview",
     "name": "Step 5 Preview",
     "api": "openai-completions",
@@ -1255,7 +1227,6 @@
     "maxTokens": 65536,
     "compat": {
       "supportsStore": false,
-      "supportsDeveloperRole": false,
       "supportsStrictMode": true,
       "maxTokensField": "max_tokens"
     },

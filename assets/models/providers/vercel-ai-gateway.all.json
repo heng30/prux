@@ -23,29 +23,6 @@
     "type": "chat"
   },
   {
-    "id": "alibaba/qwen-3-235b",
-    "name": "Qwen3 235B A22B",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": false,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.22,
-      "output": 0.88,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 262144,
-    "maxTokens": 16384,
-    "type": "chat"
-  },
-  {
     "id": "alibaba/qwen-3-30b",
     "name": "Qwen3-30B-A3B",
     "api": "anthropic-messages",
@@ -89,29 +66,6 @@
     },
     "contextWindow": 128000,
     "maxTokens": 8192,
-    "type": "chat"
-  },
-  {
-    "id": "alibaba/qwen3-coder",
-    "name": "Qwen3 Coder 480B A35B Instruct",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": false,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.22,
-      "output": 1.8,
-      "cacheRead": 0.022,
-      "cacheWrite": 0
-    },
-    "contextWindow": 262144,
-    "maxTokens": 32768,
     "type": "chat"
   },
   {
@@ -161,45 +115,6 @@
     "type": "chat"
   },
   {
-    "id": "alibaba/qwen3-max-thinking",
-    "name": "Qwen 3 Max Thinking",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 1.2,
-      "output": 6,
-      "cacheRead": 0.24,
-      "cacheWrite": 0,
-      "tiers": [
-        {
-          "inputTokensAbove": 32000,
-          "input": 2.4,
-          "output": 12,
-          "cacheRead": 0.48,
-          "cacheWrite": 0
-        },
-        {
-          "inputTokensAbove": 128000,
-          "input": 3,
-          "output": 15,
-          "cacheRead": 0.6,
-          "cacheWrite": 0
-        }
-      ]
-    },
-    "contextWindow": 256000,
-    "maxTokens": 65536,
-    "type": "chat"
-  },
-  {
     "id": "alibaba/qwen3-next-80b-a3b-instruct",
     "name": "Qwen3 Next 80B A3B Instruct",
     "api": "anthropic-messages",
@@ -213,36 +128,13 @@
       "allowEmptySignature": true
     },
     "cost": {
-      "input": 0.15,
-      "output": 1.2,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 262114,
-    "maxTokens": 262114,
-    "type": "chat"
-  },
-  {
-    "id": "alibaba/qwen3-next-80b-a3b-thinking",
-    "name": "Qwen3 Next 80B A3B Thinking",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.15,
-      "output": 1.2,
+      "input": 0.09,
+      "output": 1.1,
       "cacheRead": 0,
       "cacheWrite": 0
     },
     "contextWindow": 262144,
-    "maxTokens": 262144,
+    "maxTokens": 32768,
     "type": "chat"
   },
   {
@@ -378,6 +270,40 @@
     },
     "contextWindow": 256000,
     "maxTokens": 256000,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
+    "id": "alibaba/qwen3.6-35b-a3b",
+    "name": "Qwen 3.6 35B A3B",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 0.375,
+      "output": 2.25,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 262144,
+    "maxTokens": 65536,
     "inputLimits": {
       "images": {
         "resize": {
@@ -570,7 +496,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 262144,
-    "maxTokens": 128000,
+    "maxTokens": 131072,
     "inputLimits": {
       "images": {
         "resize": {
@@ -599,7 +525,7 @@
     },
     "cost": {
       "input": 0.06,
-      "output": 2.3,
+      "output": 1.96,
       "cacheRead": 0.059,
       "cacheWrite": 0
     },
@@ -669,9 +595,9 @@
       "input": 2,
       "output": 6,
       "cacheRead": 0.25,
-      "cacheWrite": 0
+      "cacheWrite": 2.5
     },
-    "contextWindow": 262144,
+    "contextWindow": 1000000,
     "maxTokens": 128000,
     "inputLimits": {
       "images": {
@@ -775,6 +701,40 @@
     },
     "contextWindow": 1000000,
     "maxTokens": 131072,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
+    "id": "alibaba/qwen4-max",
+    "name": "Qwen 4 Max",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 1.5,
+      "output": 4.5,
+      "cacheRead": 0.075,
+      "cacheWrite": 1.875
+    },
+    "contextWindow": 1000000,
+    "maxTokens": 384000,
     "inputLimits": {
       "images": {
         "resize": {
@@ -936,9 +896,9 @@
     "contextWindow": 1000000,
     "maxTokens": 128000,
     "thinkingLevelMap": {
-      "off": null,
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
     "inputLimits": {
       "images": {
@@ -976,9 +936,9 @@
     "contextWindow": 1000000,
     "maxTokens": 128000,
     "thinkingLevelMap": {
-      "off": null,
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
     "inputLimits": {
       "images": {
@@ -1016,9 +976,9 @@
     "contextWindow": 1000000,
     "maxTokens": 128000,
     "thinkingLevelMap": {
-      "off": null,
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
     "inputLimits": {
       "images": {
@@ -1056,9 +1016,9 @@
     "contextWindow": 1000000,
     "maxTokens": 128000,
     "thinkingLevelMap": {
-      "off": null,
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
     "inputLimits": {
       "images": {
@@ -1096,9 +1056,9 @@
     "contextWindow": 1000000,
     "maxTokens": 128000,
     "thinkingLevelMap": {
-      "off": null,
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
     "inputLimits": {
       "images": {
@@ -1136,9 +1096,9 @@
     "contextWindow": 1000000,
     "maxTokens": 128000,
     "thinkingLevelMap": {
-      "off": null,
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
     "inputLimits": {
       "images": {
@@ -1176,9 +1136,9 @@
     "contextWindow": 1000000,
     "maxTokens": 128000,
     "thinkingLevelMap": {
-      "off": null,
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
     "inputLimits": {
       "images": {
@@ -1848,7 +1808,8 @@
     "maxTokens": 128000,
     "thinkingLevelMap": {
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
     "inputLimits": {
       "images": {
@@ -1888,7 +1849,8 @@
     "maxTokens": 128000,
     "thinkingLevelMap": {
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
     "inputLimits": {
       "images": {
@@ -1928,7 +1890,8 @@
     "maxTokens": 128000,
     "thinkingLevelMap": {
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
     "inputLimits": {
       "images": {
@@ -1968,49 +1931,6 @@
           "output": 22.5,
           "cacheRead": 0.6,
           "cacheWrite": 7.5
-        }
-      ]
-    },
-    "contextWindow": 1000000,
-    "maxTokens": 64000,
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  {
-    "id": "anthropic/claude-sonnet-4.5-batch",
-    "name": "Claude Sonnet 4.5 (Batch)",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 1.5,
-      "output": 7.5,
-      "cacheRead": 0.15,
-      "cacheWrite": 1.875,
-      "tiers": [
-        {
-          "inputTokensAbove": 200000,
-          "input": 3,
-          "output": 11.25,
-          "cacheRead": 0.3,
-          "cacheWrite": 3.75
         }
       ]
     },
@@ -2210,7 +2130,8 @@
     "maxTokens": 128000,
     "thinkingLevelMap": {
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
     "inputLimits": {
       "images": {
@@ -2250,94 +2171,9 @@
     "maxTokens": 128000,
     "thinkingLevelMap": {
       "xhigh": "xhigh",
-      "max": "max"
+      "max": "max",
+      "off": null
     },
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  {
-    "id": "bytedance/seed-1.6",
-    "name": "Seed 1.6",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.25,
-      "output": 2,
-      "cacheRead": 0.05,
-      "cacheWrite": 0,
-      "tiers": [
-        {
-          "inputTokensAbove": 128000,
-          "input": 0.5,
-          "output": 4,
-          "cacheRead": 0.05,
-          "cacheWrite": 0
-        }
-      ]
-    },
-    "contextWindow": 256000,
-    "maxTokens": 32000,
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  {
-    "id": "bytedance/seed-1.8",
-    "name": "Bytedance Seed 1.8",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.25,
-      "output": 2,
-      "cacheRead": 0.05,
-      "cacheWrite": 0,
-      "tiers": [
-        {
-          "inputTokensAbove": 128000,
-          "input": 0.5,
-          "output": 4,
-          "cacheRead": 0.05,
-          "cacheWrite": 0
-        }
-      ]
-    },
-    "contextWindow": 256000,
-    "maxTokens": 64000,
     "inputLimits": {
       "images": {
         "resize": {
@@ -2650,13 +2486,13 @@
       "allowEmptySignature": true
     },
     "cost": {
-      "input": 0.66,
-      "output": 1.98,
-      "cacheRead": 0.066,
+      "input": 1.32,
+      "output": 3.96,
+      "cacheRead": 0.132,
       "cacheWrite": 0
     },
-    "contextWindow": 1000000,
-    "maxTokens": 384000,
+    "contextWindow": 1048600,
+    "maxTokens": 1048600,
     "type": "chat"
   },
   {
@@ -2676,11 +2512,11 @@
     "cost": {
       "input": 0.3,
       "output": 1.2,
-      "cacheRead": 0.007,
+      "cacheRead": 0.006,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 32768,
+    "maxTokens": 1048576,
     "inputLimits": {
       "images": {
         "resize": {
@@ -3598,8 +3434,144 @@
     "type": "chat"
   },
   {
+    "id": "google/gemini-4-carbon",
+    "name": "Gemini 4 Carbon",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.1,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1000000,
+    "maxTokens": 1000000,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
+    "id": "google/gemini-4-hydrogen",
+    "name": "Gemini 4 Hydrogen",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 1.5,
+      "output": 7.5,
+      "cacheRead": 0.075,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1000000,
+    "maxTokens": 1000000,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
+    "id": "google/gemini-4-neon",
+    "name": "Gemini 4 Neon",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 3,
+      "output": 15,
+      "cacheRead": 0.15,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1000000,
+    "maxTokens": 1000000,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
+    "id": "google/gemini-4-neon-fast",
+    "name": "Gemini 4 Neon (Fast)",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 5.4,
+      "output": 27,
+      "cacheRead": 0.27,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1000000,
+    "maxTokens": 1000000,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
     "id": "google/gemma-4-26b-a4b-it",
-    "name": "Google Gemma 4 26B A4B",
+    "name": "Gemma 4 26B A4B IT",
     "api": "anthropic-messages",
     "baseUrl": "https://ai-gateway.vercel.sh",
     "provider": "vercel-ai-gateway",
@@ -3689,52 +3661,6 @@
     "type": "chat"
   },
   {
-    "id": "inception/mercury-2",
-    "name": "Mercury 2",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.25,
-      "output": 0.75,
-      "cacheRead": 0.025,
-      "cacheWrite": 0
-    },
-    "contextWindow": 128000,
-    "maxTokens": 128000,
-    "type": "chat"
-  },
-  {
-    "id": "inception/mercury-2.5",
-    "name": "Mercury 2.5",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.04,
-      "output": 0.15,
-      "cacheRead": 0.004,
-      "cacheWrite": 0
-    },
-    "contextWindow": 260000,
-    "maxTokens": 65536,
-    "type": "chat"
-  },
-  {
     "id": "inception/mercury-3",
     "name": "Mercury 3",
     "api": "anthropic-messages",
@@ -3755,29 +3681,6 @@
     },
     "contextWindow": 1000000,
     "maxTokens": 131072,
-    "type": "chat"
-  },
-  {
-    "id": "inception/mercury-coder-small",
-    "name": "Mercury Coder Small Beta",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": false,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.25,
-      "output": 1,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 32000,
-    "maxTokens": 16384,
     "type": "chat"
   },
   {
@@ -4464,29 +4367,6 @@
     "type": "chat"
   },
   {
-    "id": "minimax/minimax-m2",
-    "name": "MiniMax M2",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.3,
-      "output": 1.2,
-      "cacheRead": 0.03,
-      "cacheWrite": 0.375
-    },
-    "contextWindow": 205000,
-    "maxTokens": 205000,
-    "type": "chat"
-  },
-  {
     "id": "minimax/minimax-m2.1",
     "name": "MiniMax M2.1",
     "api": "anthropic-messages",
@@ -4502,31 +4382,8 @@
     "cost": {
       "input": 0.3,
       "output": 1.2,
-      "cacheRead": 0.03,
-      "cacheWrite": 0.375
-    },
-    "contextWindow": 204800,
-    "maxTokens": 131072,
-    "type": "chat"
-  },
-  {
-    "id": "minimax/minimax-m2.1-lightning",
-    "name": "MiniMax M2.1 Lightning",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.3,
-      "output": 2.4,
-      "cacheRead": 0.03,
-      "cacheWrite": 0.375
+      "cacheRead": 0.15,
+      "cacheWrite": 0
     },
     "contextWindow": 204800,
     "maxTokens": 131072,
@@ -4548,34 +4405,11 @@
     "cost": {
       "input": 0.3,
       "output": 1.2,
-      "cacheRead": 0.03,
-      "cacheWrite": 0.375
+      "cacheRead": 0,
+      "cacheWrite": 0
     },
-    "contextWindow": 204800,
-    "maxTokens": 131000,
-    "type": "chat"
-  },
-  {
-    "id": "minimax/minimax-m2.5-highspeed",
-    "name": "MiniMax M2.5 High Speed",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.6,
-      "output": 2.4,
-      "cacheRead": 0.03,
-      "cacheWrite": 0.375
-    },
-    "contextWindow": 204800,
-    "maxTokens": 131000,
+    "contextWindow": 1000000,
+    "maxTokens": 8192,
     "type": "chat"
   },
   {
@@ -4595,33 +4429,10 @@
       "input": 0.3,
       "output": 1.2,
       "cacheRead": 0.06,
-      "cacheWrite": 0.375
+      "cacheWrite": 0
     },
     "contextWindow": 204800,
-    "maxTokens": 131000,
-    "type": "chat"
-  },
-  {
-    "id": "minimax/minimax-m2.7-highspeed",
-    "name": "MiniMax M2.7 High Speed",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.6,
-      "output": 2.4,
-      "cacheRead": 0.06,
-      "cacheWrite": 0.375
-    },
-    "contextWindow": 204800,
-    "maxTokens": 131100,
+    "maxTokens": 131072,
     "type": "chat"
   },
   {
@@ -4642,10 +4453,19 @@
       "input": 0.3,
       "output": 1.2,
       "cacheRead": 0.06,
-      "cacheWrite": 0
+      "cacheWrite": 0,
+      "tiers": [
+        {
+          "inputTokensAbove": 511999,
+          "input": 1.2,
+          "output": 4.8,
+          "cacheRead": 0.24,
+          "cacheWrite": 0
+        }
+      ]
     },
-    "contextWindow": 512000,
-    "maxTokens": 512000,
+    "contextWindow": 1000000,
+    "maxTokens": 1000000,
     "inputLimits": {
       "images": {
         "resize": {
@@ -4678,8 +4498,8 @@
       "cacheRead": 0.015,
       "cacheWrite": 0
     },
-    "contextWindow": 1048576,
-    "maxTokens": 1048576,
+    "contextWindow": 1000000,
+    "maxTokens": 524288,
     "inputLimits": {
       "images": {
         "resize": {
@@ -5207,9 +5027,9 @@
       "allowEmptySignature": true
     },
     "cost": {
-      "input": 4.5,
+      "input": 6,
       "output": 22.5,
-      "cacheRead": 0.45,
+      "cacheRead": 0.6,
       "cacheWrite": 0
     },
     "contextWindow": 1000000,
@@ -5278,7 +5098,7 @@
       "input": 4,
       "output": 20,
       "cacheRead": 0.2,
-      "cacheWrite": 4
+      "cacheWrite": 5
     },
     "contextWindow": 1048576,
     "maxTokens": 131072,
@@ -5292,29 +5112,6 @@
         }
       }
     },
-    "type": "chat"
-  },
-  {
-    "id": "nvidia/nemotron-3-nano-30b-a3b",
-    "name": "Nemotron 3 Nano 30B A3B",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.05,
-      "output": 0.2,
-      "cacheRead": 0.025,
-      "cacheWrite": 0
-    },
-    "contextWindow": 262144,
-    "maxTokens": 262144,
     "type": "chat"
   },
   {
@@ -8388,6 +8185,190 @@
     "type": "chat"
   },
   {
+    "id": "openai/gpt-6.2-astra",
+    "name": "GPT-6.2 Astra",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 8,
+      "output": 40,
+      "cacheRead": 0.4,
+      "cacheWrite": 10,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 16,
+          "output": 60,
+          "cacheRead": 0.8,
+          "cacheWrite": 20
+        }
+      ]
+    },
+    "contextWindow": 1050000,
+    "maxTokens": 128000,
+    "thinkingLevelMap": {
+      "xhigh": "xhigh"
+    },
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
+    "id": "openai/gpt-6.2-astra-fast",
+    "name": "GPT-6.2 Astra (Fast)",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 16,
+      "output": 80,
+      "cacheRead": 0.8,
+      "cacheWrite": 20,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 32,
+          "output": 120,
+          "cacheRead": 1.6,
+          "cacheWrite": 40
+        }
+      ]
+    },
+    "contextWindow": 1050000,
+    "maxTokens": 128000,
+    "thinkingLevelMap": {
+      "xhigh": "xhigh"
+    },
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
+    "id": "openai/gpt-6.2-sol",
+    "name": "GPT-6.2 Sol",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.1,
+      "cacheWrite": 2.5,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 4,
+          "output": 15,
+          "cacheRead": 0.2,
+          "cacheWrite": 5
+        }
+      ]
+    },
+    "contextWindow": 1050000,
+    "maxTokens": 128000,
+    "thinkingLevelMap": {
+      "xhigh": "xhigh"
+    },
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
+    "id": "openai/gpt-6.2-sol-fast",
+    "name": "GPT-6.2 Sol (Fast)",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.2,
+      "cacheWrite": 5,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 8,
+          "output": 30,
+          "cacheRead": 0.4,
+          "cacheWrite": 10
+        }
+      ]
+    },
+    "contextWindow": 1050000,
+    "maxTokens": 128000,
+    "thinkingLevelMap": {
+      "xhigh": "xhigh"
+    },
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
     "id": "openai/gpt-oss-120b",
     "name": "GPT OSS 120B",
     "api": "anthropic-messages",
@@ -8673,6 +8654,40 @@
     "type": "chat"
   },
   {
+    "id": "paperinstruments/ultramarine-1-flash",
+    "name": "Ultramarine 1 Flash",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 0.15,
+      "output": 0.5,
+      "cacheRead": 0.03,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1048576,
+    "maxTokens": 131000,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
     "id": "particle/particle-1",
     "name": "Particle-1",
     "api": "anthropic-messages",
@@ -8693,7 +8708,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 131072,
+    "maxTokens": 1048576,
     "inputLimits": {
       "images": {
         "resize": {
@@ -8704,29 +8719,6 @@
         }
       }
     },
-    "type": "chat"
-  },
-  {
-    "id": "poolside/laguna-s-2.1",
-    "name": "Laguna S 2.1",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.09,
-      "output": 0.18,
-      "cacheRead": 0.009,
-      "cacheWrite": 0
-    },
-    "contextWindow": 1000000,
-    "maxTokens": 131072,
     "type": "chat"
   },
   {
@@ -8795,6 +8787,29 @@
         }
       }
     },
+    "type": "chat"
+  },
+  {
+    "id": "recursive/flint-v1.0",
+    "name": "Flint",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 262144,
+    "maxTokens": 262144,
     "type": "chat"
   },
   {
@@ -9600,49 +9615,6 @@
     "type": "chat"
   },
   {
-    "id": "spacexai/grok-build-0.1",
-    "name": "Grok Build 0.1",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 1,
-      "output": 2,
-      "cacheRead": 0.2,
-      "cacheWrite": 0,
-      "tiers": [
-        {
-          "inputTokensAbove": 200000,
-          "input": 2,
-          "output": 4,
-          "cacheRead": 0.4,
-          "cacheWrite": 0
-        }
-      ]
-    },
-    "contextWindow": 256000,
-    "maxTokens": 256000,
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  {
     "id": "spacexai/grok-voice-3.0",
     "name": "Grok Voice 3.0",
     "api": "anthropic-messages",
@@ -9742,8 +9714,8 @@
       "cacheRead": 0.1,
       "cacheWrite": 0
     },
-    "contextWindow": 1048576,
-    "maxTokens": 1048576,
+    "contextWindow": 1000000,
+    "maxTokens": 1000000,
     "inputLimits": {
       "images": {
         "resize": {
@@ -9814,6 +9786,40 @@
     "type": "chat"
   },
   {
+    "id": "tencent/hy4-flash",
+    "name": "Hy4 Flash",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 0.035,
+      "output": 0.1405,
+      "cacheRead": 0.0015,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1024000,
+    "maxTokens": 64000,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
     "id": "tencent/hy4-preview",
     "name": "Tencent Hy4 Preview",
     "api": "anthropic-messages",
@@ -9858,6 +9864,74 @@
     },
     "contextWindow": 256000,
     "maxTokens": 256000,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
+    "id": "thinkingmachines/inkling-2-mini",
+    "name": "Inkling 2 Mini",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 0.075,
+      "output": 0.3,
+      "cacheRead": 0.015,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1048576,
+    "maxTokens": 1000000,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
+    "id": "thinkingmachines/inkling-2-small",
+    "name": "Inkling 2 Small",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 0.3,
+      "output": 1,
+      "cacheRead": 0.03,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1048576,
+    "maxTokens": 262144,
     "inputLimits": {
       "images": {
         "resize": {
@@ -10477,6 +10551,24 @@
   },
   {
     "type": "classifier",
+    "id": "baseten/bison-1",
+    "name": "Bison-1",
+    "api": "typesafe-system-one",
+    "provider": "vercel-ai-gateway",
+    "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
+    "input": [
+      "text"
+    ],
+    "cost": {
+      "input": 0.1,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 131072
+  },
+  {
+    "type": "classifier",
     "id": "baseten/elephant-1",
     "name": "Elephant-1",
     "api": "typesafe-system-one",
@@ -10492,6 +10584,24 @@
       "cacheWrite": 0
     },
     "contextWindow": 16384
+  },
+  {
+    "type": "classifier",
+    "id": "baseten/groundhog-1",
+    "name": "Groundhog-1",
+    "api": "typesafe-system-one",
+    "provider": "vercel-ai-gateway",
+    "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
+    "input": [
+      "text"
+    ],
+    "cost": {
+      "input": 0.035,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 131072
   },
   {
     "type": "classifier",
@@ -10549,8 +10659,62 @@
   },
   {
     "type": "classifier",
-    "id": "liquid/d1",
-    "name": "Liquid d1",
+    "id": "google/gemini-decision-1",
+    "name": "Gemini Decision 1",
+    "api": "typesafe-system-one",
+    "provider": "vercel-ai-gateway",
+    "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
+    "input": [
+      "text"
+    ],
+    "cost": {
+      "input": 0.1,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 262144
+  },
+  {
+    "type": "classifier",
+    "id": "heygen/heygen-decision-1",
+    "name": "HeyGen Decision 1",
+    "api": "typesafe-system-one",
+    "provider": "vercel-ai-gateway",
+    "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
+    "input": [
+      "text"
+    ],
+    "cost": {
+      "input": 0.14,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 131072
+  },
+  {
+    "type": "classifier",
+    "id": "heygen/heygen-decision-1-turbo",
+    "name": "HeyGen Decision 1 Turbo",
+    "api": "typesafe-system-one",
+    "provider": "vercel-ai-gateway",
+    "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
+    "input": [
+      "text"
+    ],
+    "cost": {
+      "input": 0.09,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 262144
+  },
+  {
+    "type": "classifier",
+    "id": "liquid/d1.2",
+    "name": "Liquid d1.2",
     "api": "typesafe-system-one",
     "provider": "vercel-ai-gateway",
     "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
@@ -10567,8 +10731,8 @@
   },
   {
     "type": "classifier",
-    "id": "liquid/d1-ultra",
-    "name": "Liquid d1 Ultra",
+    "id": "liquid/d1.2-ultra",
+    "name": "Liquid d1.2 Ultra",
     "api": "typesafe-system-one",
     "provider": "vercel-ai-gateway",
     "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
@@ -10581,7 +10745,25 @@
       "cacheRead": 0,
       "cacheWrite": 0
     },
-    "contextWindow": 32768
+    "contextWindow": 65536
+  },
+  {
+    "type": "classifier",
+    "id": "microsoft/decision-1.1",
+    "name": "Decision-1.1",
+    "api": "typesafe-system-one",
+    "provider": "vercel-ai-gateway",
+    "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
+    "input": [
+      "text"
+    ],
+    "cost": {
+      "input": 0.042,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 4096
   },
   {
     "type": "classifier",
@@ -10600,6 +10782,24 @@
       "cacheWrite": 0
     },
     "contextWindow": 32768
+  },
+  {
+    "type": "classifier",
+    "id": "modaic/mo",
+    "name": "Mo",
+    "api": "typesafe-system-one",
+    "provider": "vercel-ai-gateway",
+    "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
+    "input": [
+      "text"
+    ],
+    "cost": {
+      "input": 0.04,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 262144
   },
   {
     "type": "classifier",
@@ -10639,8 +10839,8 @@
   },
   {
     "type": "classifier",
-    "id": "nace-ai/drex-v2.0",
-    "name": "Drex 2.0",
+    "id": "nace-ai/drex-max-v1.2",
+    "name": "Drex Max v1.2",
     "api": "typesafe-system-one",
     "provider": "vercel-ai-gateway",
     "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
@@ -10711,8 +10911,44 @@
   },
   {
     "type": "classifier",
+    "id": "perplexity/pplx-decider-flash-v1.3",
+    "name": "Decider Flash V1.3",
+    "api": "typesafe-system-one",
+    "provider": "vercel-ai-gateway",
+    "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
+    "input": [
+      "text"
+    ],
+    "cost": {
+      "input": 0.01,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 262144
+  },
+  {
+    "type": "classifier",
     "id": "perplexity/pplx-decider-v1.2",
     "name": "Decider V1.2 27B",
+    "api": "typesafe-system-one",
+    "provider": "vercel-ai-gateway",
+    "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
+    "input": [
+      "text"
+    ],
+    "cost": {
+      "input": 0.02,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 262144
+  },
+  {
+    "type": "classifier",
+    "id": "perplexity/pplx-decider-v1.3",
+    "name": "Decider V1.3",
     "api": "typesafe-system-one",
     "provider": "vercel-ai-gateway",
     "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",

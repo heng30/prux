@@ -386,6 +386,7 @@ async fn run_inner(
         }
     })
     .await
+    .map_err(|e| sandbox_error(format!("codemode job failed: {e}")))?
 }
 
 /// 注入 `__call` / `__output` / `__done` 三个宿主函数。

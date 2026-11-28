@@ -63,7 +63,7 @@ tempfile = { version = "3.27", default-features = false }
 stacksafe = { version = "1.0", default-features = false }
 thiserror = { version = "2.0", default-features = false }
 quick-xml = { version = "0.42", default-features = false }
-russh-sftp = { version = "3.0", default-features = false }
+russh-sftp = { version = "4.0", default-features = false }
 tokio-serial = { version = "5", default-features = false }
 sse-stream = { version = "0.2", default-features = false }
 webbrowser = { version = "1.0", default-features = false }
@@ -162,7 +162,7 @@ reqwest = { version = "0.13", default-features = false, features = [
 ratatui = { version = "0.30", default-features = false, features = [
   "crossterm",
 ] }
-rquickjs = { version = "0.14", default-features = false, features = [
+rquickjs = { version = "0.15", default-features = false, features = [
   "std",
   "macro",
   "futures",
@@ -207,7 +207,7 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "f816e1f9
 ] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", default-features = false, features = [
+nix = { version = "0.32", default-features = false, features = [
   "fs",
   "user",
   "poll",

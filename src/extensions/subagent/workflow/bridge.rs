@@ -852,6 +852,7 @@ async fn run_script_inner(
         outcome
     })
     .await
+    .map_err(|e| format!("workflow job failed: {e}"))?
 }
 
 /// 建一个带"取消/墙钟超时"中断处理的 JS 运行时与上下文。
