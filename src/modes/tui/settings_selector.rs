@@ -2,7 +2,7 @@
 //! (- 行结构：`  label <padding> value`，label 左对齐（最宽 ≤30），value 靠右截断
 //! - 选中行：`→ label <padding> value`（accent 高亮）
 //! - 选中项下方显示 description（自动换行，2 空格前缀）
-//! - 底部 hint：`Type to search · Enter/Space to change · Esc to cancel`
+//! - 底部 hint：`Type to search · <confirm>/space to change · <cancel> to cancel`（键名跟 keybindings.json 走）
 //! - 页码 `  (x/y)` 仅列表可滚动时显示
 //! - 搜索：type to search（fuzzy，对齐 pi fuzzyFilter）
 //! - Enter/Space 循环切换 values；thinking / theme 只读展示（改由 /thinking、/theme 修改）

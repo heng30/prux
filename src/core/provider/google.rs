@@ -76,25 +76,21 @@ fn endpoint(model: &ModelConfig) -> String {
     )
 }
 
-/// gemini 3+ 模型要求显式 tool call id
+/// gemini 3+ 模型要求显式 tool call id。
+///
+/// 按「id 里含 `gemini-<主版本>`」判版本，不要求以 `gemini` 开头：
+/// `vendor-gemini-4-argon` 这类带厂商前缀的 ID 同属 3+ 模型，曾被当成旧 Gemini 而丢失 tool call id。
 fn requires_tool_call_id(model_id: &str) -> bool {
     if model_id.starts_with("claude-") || model_id.starts_with("gpt-oss-") {
         return true;
     }
-    let lower = model_id.to_lowercase();
-    if let Some(rest) = lower.strip_prefix("gemini") {
-        let rest = rest.strip_prefix("-live").unwrap_or(rest);
-        if let Some(digits) = rest.strip_prefix('-') {
-            let major: u32 = digits
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect::<String>()
-                .parse()
-                .unwrap_or(0);
-            return major >= 3;
-        }
-    }
-    false
+    /// 匹配 `gemini-[live-]<主版本>` 的编译后正则（`-live` 中缀只在旧命名里出现）。
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"gemini-(?:live-)?(\d+)").expect("valid"))
+        .captures(&model_id.to_lowercase())
+        .and_then(|c| c.get(1))
+        .and_then(|m| m.as_str().parse::<u32>().ok())
+        .is_some_and(|major| major >= 3)
 }
 
 /// 模型是否使用 Gemini 的离散 `thinkingLevel` 控制（而非 token 的 `thinkingBudget`）。
@@ -606,6 +602,41 @@ fn map_google_stop_reason(reason: &str) -> Result<(&'static str, Option<String>)
         "MAX_TOKENS" => Ok(("length", None)),
         other => Ok(("error", Some(format!("Provider stopped with: {}", other)))),
     }
+}
+
+/// 从 `promptFeedback` 读出 prompt 被拦的原因与 safety ratings。
+///
+/// 被安全策略拦下时 Gemini 一个 candidate 都不发，只剩这段信息；以前一律报
+/// 「流不完整」，看不出是被拦还是网络断了。
+fn google_prompt_block(ev: &Value) -> Option<String> {
+    let feedback = ev.get("promptFeedback")?;
+    let reason = feedback.get("blockReason").and_then(|v| v.as_str())?;
+    let mut msg = format!("Google blocked the prompt: {reason}");
+    if let Some(ratings) = feedback.get("safetyRatings").and_then(|v| v.as_array()) {
+        let parts: Vec<String> = ratings
+            .iter()
+            .map(|r| {
+                let category = r
+                    .get("category")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown");
+                let probability = r
+                    .get("probability")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown");
+                let blocked = r.get("blocked").and_then(|v| v.as_bool()).unwrap_or(false);
+                if blocked {
+                    format!("{category}={probability} (blocked)")
+                } else {
+                    format!("{category}={probability}")
+                }
+            })
+            .collect();
+        if !parts.is_empty() {
+            msg.push_str(&format!(" (safety ratings: {})", parts.join(", ")));
+        }
+    }
+    Some(msg)
 }
 
 /// Gemini SSE 解析：data 行累积，空行 flush（复用 responses 的累积器模式）
@@ -1132,6 +1163,7 @@ pub(crate) async fn stream(
     let mut next_content_index = 0usize;
 
     let mut finish_reason: Option<String> = None;
+    let mut prompt_block: Option<String> = None;
     let mut sse = GoogleSse::new();
     let mut total_bytes: usize = 0;
 
@@ -1161,6 +1193,11 @@ pub(crate) async fn stream(
                 && response_id.is_none()
             {
                 response_id = Some(rid.to_string());
+            }
+            if let Some(block) = google_prompt_block(&ev)
+                && prompt_block.is_none()
+            {
+                prompt_block = Some(block);
             }
             let candidate = ev
                 .get("candidates")
@@ -1195,7 +1232,9 @@ pub(crate) async fn stream(
     finish_google_current(&mut current, &mut content_blocks, &mut on_event);
 
     if stop_reason.is_none() {
-        return Err(Error::msg("Google stream ended without a finish reason"));
+        return Err(Error::msg(prompt_block.unwrap_or_else(|| {
+            "Google stream ended without a finish reason".to_string()
+        })));
     }
 
     build_google_result(
@@ -1471,6 +1510,33 @@ mod tests {
         assert!(requires_tool_call_id("gemini-3.1-pro"));
         assert!(requires_tool_call_id("claude-sonnet-5"));
         assert!(!requires_tool_call_id("gemini-2.5-pro"));
+        // 带厂商前缀 / `-live` 中缀的 3+ 模型同样要求 id
+        assert!(requires_tool_call_id("vendor-gemini-4-argon"));
+        assert!(requires_tool_call_id("acme/gemini-3-pro-preview"));
+        assert!(!requires_tool_call_id("vendor-gemini-2.5-flash"));
+        assert!(!requires_tool_call_id("gemini-live-2.5-flash"));
+    }
+
+    #[test]
+    fn prompt_block_reports_reason_and_safety_ratings() {
+        let ev = serde_json::json!({
+            "promptFeedback": {
+                "blockReason": "SAFETY",
+                "safetyRatings": [
+                    {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "probability": "HIGH", "blocked": true},
+                    {"category": "HARM_CATEGORY_HARASSMENT", "probability": "NEGLIGIBLE"}
+                ]
+            }
+        });
+        let msg = google_prompt_block(&ev).expect("应认出 block 原因");
+        assert!(msg.contains("SAFETY"), "{msg}");
+        assert!(
+            msg.contains("HARM_CATEGORY_DANGEROUS_CONTENT=HIGH (blocked)"),
+            "{msg}"
+        );
+        assert!(msg.contains("HARM_CATEGORY_HARASSMENT=NEGLIGIBLE"), "{msg}");
+        // 没有 promptFeedback（正常流）时返回 None
+        assert!(google_prompt_block(&serde_json::json!({"candidates": []})).is_none());
     }
 
     #[test]

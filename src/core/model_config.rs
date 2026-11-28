@@ -25,6 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// `!command` 凭据的进程内缓存：原始配置值 →（解析结果, 取用时刻）。
+type CommandKeyCache = Mutex<HashMap<String, (Option<String>, Instant)>>;
+
 /// 配置值 shell 命令执行超时
 const COMMAND_TIMEOUT_MS: u64 = 10_000;
 
@@ -279,8 +282,8 @@ pub fn config_value_configured(config: &str) -> bool {
 
 /// 执行 `!command` 凭据并缓存结果（`None` 表示命令失败或输出为空）。
 fn cached_command_key(config: &str) -> Option<String> {
-    /// 原始配置值 → （解析结果, 取用时刻）。
-    static CACHE: OnceLock<Mutex<HashMap<String, (Option<String>, Instant)>>> = OnceLock::new();
+    /// 带 TTL 的缓存本体。
+    static CACHE: OnceLock<CommandKeyCache> = OnceLock::new();
 
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock()

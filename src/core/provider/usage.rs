@@ -119,7 +119,7 @@ fn cost_rate(cost: &Value, key: &str) -> f64 {
 }
 
 /// 按输入 token 总数选中的费率档（无 `tiers` 或都不命中时为根对象）。
-fn select_rates<'a>(cost: &'a Value, input_tokens: u32) -> &'a Value {
+fn select_rates(cost: &Value, input_tokens: u32) -> &Value {
     let mut rates = cost;
     let mut matched_threshold: f64 = -1.0;
     if let Some(tiers) = cost.get("tiers").and_then(|v| v.as_array()) {

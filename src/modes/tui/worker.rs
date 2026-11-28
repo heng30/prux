@@ -1147,7 +1147,15 @@ async fn dispatch_reload(
     a.rebuild_ctx.system_prompt = system_prompt;
     a.rebuild_ctx.append_system_prompt = append_system_prompt;
     a.reload_default_tools();
+
+    // 延迟工具（`tool_search` 激活的）此前只靠进程内集合活着，`/reload` 不重建；
+    // 改为从已落盘的会话历史重建，与解复会话同一入口。
+    if core::extensions::restore_deferred_activations(&a.messages) {
+        _ = core::extensions::take_deferred_activation_dirty();
+    }
+
     a.rebuild_tools();
+
     None
 }
 

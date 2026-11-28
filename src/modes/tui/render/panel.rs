@@ -197,6 +197,15 @@ pub(crate) fn trim_panel_blanks(lines: Vec<Line<'static>>) -> Vec<Line<'static>>
     lines[start..end].to_vec()
 }
 
+/// /model 与 /thinking 面板底部的键位提示（键名跟 `keybindings.json` 走）。
+fn default_key_hint() -> String {
+    format!(
+        "  {} to select · Ctrl+S to set as default · {}/Ctrl+C to cancel",
+        super::key_hint("tui.select.confirm", "enter"),
+        super::key_hint("tui.select.cancel", "escape")
+    )
+}
+
 /// /login API key 输入面板（对齐 pi LoginDialogComponent）：
 /// 标题 / `Enter {provider} API key` 提示 / `> ` 输入行 / 底部取消提示
 #[allow(clippy::too_many_arguments)]
@@ -323,10 +332,7 @@ fn generic_lines(
 
     // /model 面板：底部快捷键提示（列表顶部已显示 provider 警告，键位提示放底部）
     if layer.kind == PanelKind::Model {
-        lines.push(Line::from(Span::styled(
-            "  Enter to select · Ctrl+S to set as default · Escape/Ctrl+C to cancel",
-            warning,
-        )));
+        lines.push(Line::from(Span::styled(default_key_hint(), warning)));
     }
 
     lines
@@ -417,10 +423,7 @@ fn thinking_lines(
     }
 
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        "  Enter to select · Ctrl+S to set as default · Escape/Ctrl+C to cancel",
-        warning,
-    )));
+    lines.push(Line::from(Span::styled(default_key_hint(), warning)));
 
     lines
 }
@@ -1875,7 +1878,8 @@ mod tests {
     #[test]
     fn model_and_thinking_panels_show_default_key_hint() {
         // 回归：/model 与 /thinking 底部都应有 `Ctrl+S to set as default` 键位提示
-        let hint = "Enter to select · Ctrl+S to set as default · Escape/Ctrl+C to cancel";
+        let hint = default_key_hint();
+        let hint = hint.trim();
 
         let app = panel_app(
             PanelKind::Model,

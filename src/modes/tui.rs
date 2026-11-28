@@ -100,6 +100,9 @@ static UI_TASK_TX: Mutex<Option<UnboundedSender<UiTask>>> = Mutex::new(None);
 /// 由信号处理器置位、主循环心跳分支消费（`false` = 无退出请求）。
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
+/// 由 SIGCONT 处理器置位、主循环心跳分支消费（`false` = 无恢复请求）。
+static RESUME_REQUESTED: AtomicBool = AtomicBool::new(false);
+
 /// SIGTERM / SIGHUP 处理器：只置位 [`SHUTDOWN_REQUESTED`]。
 ///
 /// 信号处理器里只允许 async-signal-safe 操作，因此不碰锁、不写盘、不打印；
@@ -109,17 +112,42 @@ extern "C" fn request_shutdown(_signal: nix::libc::c_int) {
     SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
 }
 
-/// 安装退出信号处理器（SIGTERM / SIGHUP）。
+/// SIGCONT 处理器：进程被 `fg` 唤回前台，只置位 [`RESUME_REQUESTED`]。
 ///
-/// 原先这两个信号无人处理：终端或 tmux pane 被关闭、遭外部 `kill` 时，进程按默认
+/// 信号处理器里不碰锁、不打印；真正的「重进终端模式 + 整帧重绘」交给主循环。
+#[cfg(unix)]
+extern "C" fn request_resume(_signal: nix::libc::c_int) {
+    RESUME_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+/// SIGTSTP 处理器：先还原终端，再把信号按默认动作重新抛出，让进程真正挂起。
+///
+/// Ctrl+Z 与外部 `kill -TSTP` 都走这里。不先还原的话 `fg` 回来时鼠标跟踪、Kitty 键盘
+/// 协议与备用屏都还开着，界面糊在备用屏里。
+#[cfg(unix)]
+extern "C" fn suspend_and_restore(_signal: nix::libc::c_int) {
+    use nix::sys::signal::{SigHandler, Signal, raise, signal};
+    restore_terminal_modes();
+    unsafe {
+        _ = signal(Signal::SIGTSTP, SigHandler::SigDfl);
+        _ = raise(Signal::SIGTSTP);
+    }
+}
+
+/// 安装退出信号处理器（SIGTERM / SIGHUP / SIGTSTP / SIGCONT）。
+///
+/// 原先这些信号无人处理：终端或 tmux pane 被关闭、遭外部 `kill` 时，进程按默认
 /// 动作立即终止——会话文件停在半截、不补 interrupted 记录、也没有崩溃日志，
-/// 看起来就是「跑到一半无端退出」。捕获后转为正常退出流程，至少留下可诊断痕迹。
+/// 看起来就是「跑到一半无端退出」；Ctrl+Z 则把鼠标/键盘协议残留给 shell。
+/// 捕获后 SIGTERM/SIGHUP 转为正常退出，SIGTSTP 先还原终端再挂起，SIGCONT 触发重绘。
 #[cfg(unix)]
 fn install_shutdown_signal_handlers() {
     use nix::sys::signal::{SigHandler, Signal, signal};
     unsafe {
         _ = signal(Signal::SIGTERM, SigHandler::Handler(request_shutdown));
         _ = signal(Signal::SIGHUP, SigHandler::Handler(request_shutdown));
+        _ = signal(Signal::SIGTSTP, SigHandler::Handler(suspend_and_restore));
+        _ = signal(Signal::SIGCONT, SigHandler::Handler(request_resume));
     }
 }
 
@@ -357,6 +385,16 @@ pub async fn run_interactive(
                     break;
                 }
 
+                // SIGCONT（Ctrl+Z 后 `fg`）：终端模式已在挂起时还原，重新进入并整帧重绘。
+                #[cfg(unix)]
+                if RESUME_REQUESTED.swap(false, Ordering::SeqCst)
+                    && enter_terminal_modes(&mut io::stdout()).is_ok()
+                {
+                    let mut st = shared.borrow_mut();
+                    st.full_redraw = true;
+                    st.dirty = true;
+                }
+
                 // 忙碌动画 tick：无新事件时也保持重绘，spinner 持续旋转；
                 // 顺带过期清理状态提示（忙碌时也需要 2s 提示准时消失），
                 // 以及每秒刷新消息区重试倒计时（upsert_sys_msg 自带 dirty）。
@@ -557,6 +595,19 @@ fn update_terminal_title(shared: &Rc<RefCell<App>>) {
 /// 键盘增强属可选能力，平台或终端不支持时降级但不报错。成功返回可供 ratatui 绘制的终端句柄。
 fn setup_terminal() -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
     let mut stdout = io::stdout();
+    enter_terminal_modes(&mut stdout)?;
+
+    let backend = CrosstermBackend::new(stdout);
+    Terminal::new(backend).map_err(|e| Error::Io {
+        context: "failed to initialize terminal backend".to_string(),
+        source: e,
+    })
+}
+
+/// 开启 raw mode、进备用屏、开 bracketed paste，并请求终端透传鼠标与扩展键。
+///
+/// 从 [`setup_terminal`] 抽出，供 SIGTSTP → `fg` 恢复时重新进入（[`RESUME_REQUESTED`]）。
+fn enter_terminal_modes(stdout: &mut io::Stdout) -> Result<()> {
     terminal::enable_raw_mode().map_err(|e| Error::Io {
         context: "failed to enable raw mode".to_string(),
         source: e,
@@ -593,7 +644,7 @@ fn setup_terminal() -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
             source: e,
         })?;
     } else {
-        crossterm::execute!(stdout, crossterm::event::EnableMouseCapture).map_err(|e| {
+        crossterm::execute!(&mut *stdout, crossterm::event::EnableMouseCapture).map_err(|e| {
             Error::Io {
                 context: "failed to initialize terminal".to_string(),
                 source: e,
@@ -605,7 +656,7 @@ fn setup_terminal() -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
         // （crossterm 恒返回 Unsupported），不支持的终端也会忽略该序列；两种情况都只
         // 意味着拿不到扩展键，不应阻塞启动。
         _ = crossterm::execute!(
-            stdout,
+            &mut *stdout,
             crossterm::event::PushKeyboardEnhancementFlags(
                 crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                     | crossterm::event::KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
@@ -613,11 +664,7 @@ fn setup_terminal() -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
         );
     }
 
-    let backend = CrosstermBackend::new(stdout);
-    Terminal::new(backend).map_err(|e| Error::Io {
-        context: "failed to initialize terminal backend".to_string(),
-        source: e,
-    })
+    Ok(())
 }
 
 /// 终端已经消失的错误码（`EIO` / `EPIPE` / `ENOTCONN` / `ENOTTY`）：

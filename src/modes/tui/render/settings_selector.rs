@@ -2,7 +2,7 @@
 //!
 //! 状态与动作在 `settings_selector`，事件处理在 `settings_selector::handle_settings_selector_key`。
 
-use super::panel::wrap_text;
+use super::{key_hint, panel::wrap_text};
 use crate::{
     modes::tui::{
         app::App,
@@ -105,8 +105,16 @@ fn render_submenu(lines: &mut Vec<Line<'static>>, app: &App, sub: &SubmenuState,
     }
     lines.push(Line::from(""));
     let hint = match sub.kind {
-        SubmenuKind::Toggle => "  Space/Enter to toggle · Esc to go back",
-        SubmenuKind::Select => "  Enter to select · Esc to go back",
+        SubmenuKind::Toggle => format!(
+            "  Space/{} to toggle · {} to go back",
+            key_hint("tui.select.confirm", "enter"),
+            key_hint("tui.select.cancel", "escape")
+        ),
+        SubmenuKind::Select => format!(
+            "  {} to select · {} to go back",
+            key_hint("tui.select.confirm", "enter"),
+            key_hint("tui.select.cancel", "escape")
+        ),
     };
     lines.push(Line::from(Span::styled(hint, muted)));
     lines.push(Line::from(""));
@@ -132,7 +140,11 @@ fn render_main_list(lines: &mut Vec<Line<'static>>, app: &App, width: usize) {
         lines.push(Line::from(Span::styled("  No matching settings", muted)));
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            "  Type to search · Enter/Space to change · Esc to cancel",
+            format!(
+                "  Type to search · {}/space to change · {} to cancel",
+                key_hint("tui.select.confirm", "enter"),
+                key_hint("tui.select.cancel", "escape")
+            ),
             muted,
         )));
         lines.push(Line::from(""));
@@ -204,7 +216,11 @@ fn render_setting_items(lines: &mut Vec<Line<'static>>, app: &App, width: usize)
 
     // 底部 hint
     lines.push(Line::from(Span::styled(
-        "  Type to search · Enter/Space to change · Esc to cancel",
+        format!(
+            "  Type to search · {}/space to change · {} to cancel",
+            key_hint("tui.select.confirm", "enter"),
+            key_hint("tui.select.cancel", "escape")
+        ),
         muted,
     )));
     lines.push(Line::from(""));
@@ -252,7 +268,7 @@ mod tests {
     #[test]
     fn render_layout_matches_pi_settings_list() {
         // 对齐 pi 截图：label 左对齐（最宽≤30）、value 右对齐、选中行 → 前缀、
-        // 描述在选中项下方、底部 hint Type to search · Enter/Space to change · Esc to cancel
+        // 描述在选中项下方、底部 hint Type to search · enter/space to change · escape to cancel
         let _ad = crate::test_support::AgentDirGuard::temp();
         let agent = test_agent();
         let mut app = App::new();
@@ -330,8 +346,11 @@ mod tests {
         assert!(desc_found, "未找到描述");
         // 底部 hint
         assert!(
-            (1..h)
-                .any(|y| row(y).contains("Type to search · Enter/Space to change · Esc to cancel")),
+            (1..h).any(|y| row(y).contains(&format!(
+                "Type to search · {}/space to change · {} to cancel",
+                key_hint("tui.select.confirm", "enter"),
+                key_hint("tui.select.cancel", "escape")
+            ))),
             "hint missing"
         );
     }
@@ -392,7 +411,11 @@ mod tests {
         assert!(text.contains("→ [ ] grep"), "未勾选项带 → 前缀: {text}");
         assert!(text.contains("Search file contents"), "工具说明: {text}");
         assert!(
-            text.contains("Space/Enter to toggle · Esc to go back"),
+            text.contains(&format!(
+                "Space/{} to toggle · {} to go back",
+                key_hint("tui.select.confirm", "enter"),
+                key_hint("tui.select.cancel", "escape")
+            )),
             "底部提示: {text}"
         );
     }

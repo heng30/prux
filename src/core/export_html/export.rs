@@ -5,7 +5,7 @@ use crate::{
     embedded,
     error::{Error, Result},
     modes::tui::theme::DEFAULT_THEME_NAME,
-    utils::paths::resolve_path,
+    utils::{display, paths::resolve_path},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -55,6 +55,8 @@ pub fn export_session_extra(
             obj.insert(k.clone(), v.clone());
         }
     }
+
+    strip_escapes(&mut session_data);
     let session_data_b64 = base64_encode(&serde_json::to_string(&session_data)?);
 
     let css = TEMPLATE_CSS
@@ -86,6 +88,23 @@ pub fn export_session_extra(
     Ok(out_path.to_string_lossy().to_string())
 }
 
+/// 递归剥夺 JSON 里所有字符串的终端转义序列。
+///
+/// 工具输出里的 OSC 8 超链接等转义码在导出页会被 `escapeHtml` 原样显示，用户看到的是
+/// 不可点的原始字节；导出前统一用与 TUI 同一套 `sanitize_output` 剥掉。
+fn strip_escapes(value: &mut Value) {
+    match value {
+        Value::String(s) => {
+            if s.contains('\u{1b}') {
+                *s = display::sanitize_output(s);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(strip_escapes),
+        Value::Object(map) => map.values_mut().for_each(strip_escapes),
+        _ => {}
+    }
+}
+
 /// 解析导出输出路径：`~`/`~/` 前缀、相对路径基于会话 cwd；
 /// 未指定时生成 `<app>-session-<basename>.html` 到会话 cwd。
 fn resolve_export_path(session: &Session, output_path: Option<&str>) -> PathBuf {
@@ -111,4 +130,24 @@ fn resolve_export_path(session: &Session, output_path: Option<&str>) -> PathBuf 
 #[inline(always)]
 fn base64_encode(data: &str) -> String {
     STANDARD.encode(data.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_escapes_removes_osc8_from_nested_strings() {
+        let mut data = json!({
+            "entries": [{
+                "content": "see \u{1b}]8;;https://example.com\u{1b}\\the docs\u{1b}]8;;\u{1b}\\ here",
+                "count": 3,
+            }],
+            "header": "plain",
+        });
+        strip_escapes(&mut data);
+        assert_eq!(data["entries"][0]["content"], "see the docs here");
+        assert_eq!(data["entries"][0]["count"], 3);
+        assert_eq!(data["header"], "plain");
+    }
 }

@@ -39,6 +39,15 @@ pub fn panel_height(app: &App, width: usize) -> u16 {
     super::panel::trim_panel_blanks(ext_settings_lines(app, width)).len() as u16 + 4
 }
 
+/// 扩展设置面板底部提示行（键名跟 `keybindings.json` 走）。
+fn hint_text() -> String {
+    format!(
+        "  Type to search · {}/space to change · {}/Ctrl+C to hide",
+        super::key_hint("tui.select.confirm", "enter"),
+        super::key_hint("tui.select.cancel", "escape")
+    )
+}
+
 /// 设置视图内容行（可能自带首尾空行；`render_panel_lines` 会统一裁掉再补留白）。
 fn ext_settings_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     let accent = app.theme.style("accent", "#8abeb7");
@@ -74,10 +83,7 @@ fn ext_settings_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     if total == 0 {
         lines.push(Line::from(Span::styled("  No matching settings", muted)));
         lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            "  Type to search · Enter/Space to change · Esc/Ctrl+C to hide",
-            muted,
-        )));
+        lines.push(Line::from(Span::styled(hint_text(), muted)));
         lines.push(Line::from(""));
         return lines;
     }
@@ -129,7 +135,7 @@ fn ext_settings_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     // 提示行（应用失败时优先显示错误）
     let hint = match &app.ext_settings.error {
         Some(err) => format!("  {err}"),
-        None => "  Type to search · Enter/Space to change · Esc/Ctrl+C to hide".to_string(),
+        None => hint_text(),
     };
     lines.push(Line::from(Span::styled(
         hint,

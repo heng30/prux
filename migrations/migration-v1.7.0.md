@@ -3,8 +3,9 @@
 > **来源**：pi 仓库 tag `v1.5.2` → `v1.7.0`（含 `[1.6.0]` / `[1.6.1]` / `[1.7.0]` 三段，末尾另记
 > `[Unreleased]`）各包 `packages/*/CHANGELOG.md`，逐条对照 prux 现码核对（引用点写了 `文件:行号`）。
 > prux 基线：pi **1.5.2**（上一份指南 `migrations/migration-v1.5.2.md` 已收口）。
-> 状态：第一节的 🔧 条目与第二节的 2.4 / 2.5 已陆续移植（各条末尾的「本次已修」写明落点）；
-> 仍待处理的是标 ⚠️ 的核对项、第二节其余新增能力与第四节数据面。
+> 状态：第一节的 🔧 与 ⚠️ 条目、第二节的 2.4 / 2.5、第四节数据面已陆续移植（各条末尾的「本次已修」
+> 写明落点）；仍待处理的是 1.16 / 1.19 / 1.20、1.25 的 Windows 一半、1.26 的「链接可点」一半、
+> 4.5 的 Google strict，以及第二节其余新增能力（2.1–2.3、2.6、2.7 的 reasoningDrops 发提示点）。
 >
 > **收录规则**：只收录 ① prux 已实现功能的 bug 修复/行为变更 ② 1.5.2→1.7.0 区间内 pi 新增的能力。
 > prux 没有、且在本区间之前就已存在的 pi 能力（Bedrock、Radar/Radius、openai-codex、Codex CLI、
@@ -125,6 +126,10 @@
 **建议**：把设置列表、选择器、确认面板的键名统一走 `keybindings::display_for`，
 `/hotkeys` 里的取消项改 `tui.select.cancel`。
 
+**本次已修**：`render::key_hint()`（`src/modes/tui/render.rs`）统一取全局绑定的展示文本，
+设置列表与子菜单、扩展设置面板、`/model` 与 `/thinking` 面板、会话列表空态全部改为它
+（`render/{settings_selector,ext_settings,panel,session_selector}.rs`）。`!` 命令同步执行那半仍无从修。
+
 #### 1.7 ✅ `!!` 已在上下文之外，`!` 才进上下文
 
 **pi 1.7.0 Fixed**（#12513）：`!!` 命令曾计入上下文估算，导致大输出提前触发压缩。prux 一开始就把
@@ -192,6 +197,10 @@ anthropic 三处各自消费；补金样例测试。
 **建议**：默认值改成「按 baseUrl 是否 api.openai.com 判定」，并给目录补 `supportsDeveloperRole`；
 `requiresNonNullAssistantContent` 按上游模型清单落到同步脚本的派生规则里。
 
+**本次已修**：`supports_developer_role` 的默认值改为 `is_openai_api_host(&base_url)`
+（`model_resolver.rs`），`compat.supportsDeveloperRole` 仍可覆盖。
+`requiresNonNullAssistantContent` 不补：全仓无 cloudflare worker-ai provider（第五节），没有模型需要它。
+
 #### 1.12 ⚠️ Google：带前缀的 Gemini 3+ ID 拿不到 tool-call id，block 原因不报
 
 **pi 1.6.1 Fixed**（#12321、#12330，另加 #12184）：`vendor-gemini-4-argon` 这类带前缀的 ID 曾被
@@ -205,6 +214,9 @@ block 原因与 safety ratings；`xhigh` 曾报 `Unsupported Google thinking lev
 
 **建议**：版本判定改成「含 `gemini-N` 子串」的正则；`promptFeedback.blockReason` 与
 `safetyRatings` 拼进错误文案。
+
+**本次已修**：`requires_tool_call_id` 改用 `gemini-(?:live-)?(\d+)` 正则（带前缀 / `-live` 中缀都认）；
+新增 `google_prompt_block()`，流结束仍无 `finishReason` 时优先报拦截原因与逐条 safety ratings。
 
 #### 1.13 🔧 图片/分类器 usage 丢 reasoning，且没有 `imageOutput` 两个字段
 
@@ -346,6 +358,9 @@ stderr，同一问题只报一次（SDK 侧 `takeUnreportedDiagnostics()`）。
 
 **建议**：把信任对话框纳入 `program_status_blocked` 并给 `BlockedKind::Permission`。
 
+**本次已修**：`PanelKind::ProjectTrust` / `ProjectTrustDialog` → `BlockedKind::Permission`（`app.rs`），
+回归测试补在 `program_status_blocked_only_covers_extension_and_login_dialogs`。
+
 #### 1.25 ⚠️ Windows：Ctrl+Break 与控制台关闭没走正常退出
 
 **pi 1.7.0 / 1.6.1 Fixed**（#12133、#12283 一族）：控制台 Ctrl+Break 曾让 pi 不恢复终端就退出；
@@ -359,6 +374,11 @@ stderr，同一问题只报一次（SDK 侧 `takeUnreportedDiagnostics()`）。
 **建议**：Windows 侧接 `SetConsoleCtrlHandler`（至少 Ctrl+Break/Ctrl+Close → 正常 teardown）；
 Unix 侧给 SIGTSTP 装 handler（先 `restore_terminal_modes`，`SIGCONT` 后整帧重绘）。
 
+**本次已修**：Unix 侧完成——`SIGTSTP` handler 先 `restore_terminal_modes()` 再按默认动作重抛，
+`SIGCONT` 置 `RESUME_REQUESTED`，主循环心跳分支重新 `enter_terminal_modes()` + 整帧重绘
+（`src/modes/tui.rs`，`setup_terminal` 的终端初始化已抽成可重入的 `enter_terminal_modes`）。
+**Windows 侧仍未做**：`SetConsoleCtrlHandler` 需要平台专属接线，本机无法验证。
+
 #### 1.26 ✅ 已满足的会话/CLI 项
 
 - 会话替换重载后选中项按路径恢复（`src/modes/tui/session_selector.rs:302-345`），不会选错会话。
@@ -370,7 +390,11 @@ Unix 侧给 SIGTSTP 装 handler（先 `restore_terminal_modes`，`SIGCONT` 后�
 - `/export` HTML 的模板替换用 Rust `String::replace`（`src/core/export_html/export.rs:61-72`），
   不存在 `$$`/`$&` 被当替换模式的问题（对应 `[Unreleased]` 那条）。
 - ⚠️ 同一处仍有缺口：自定义工具输出里的 OSC 8 超链接转义码会原样进 HTML（上游 1.6.0 修的是
-  「链接变成不可点的原始转义码」）。prux 没有在导出时剥离/转换 OSC 8 的逻辑。
+  「链接变成不可点的原始转义码」）。
+  **本次已修（剥离一半）**：导出前 `strip_escapes()`（`src/core/export_html/export.rs`）递归用
+  `utils::display::sanitize_output` 清掉 session_data 里所有字符串的转义序列，链接文字保留、
+  原始字节消失。**没做**的是把 OSC 8 转成可点的 `<a>`——导出页的工具输出走 `escapeHtml`，
+  链接需要额外的字段通道，单独排期。
 
 ### D. TUI / 终端 / 渲染
 
@@ -444,6 +468,8 @@ Klipper 等剪贴板管理器直接丢弃；现在固定 `text/plain`。
 **prux 现状**：`src/modes/tui/render/settings_selector.rs:135,207` 写死；搜索框光标移动那半已满足
 （`handlers/settings.rs:673-681` 只产生 `Moved`，不 `recompute`）。
 
+**本次已修**：与 1.6 同一次改动，`render::key_hint()` 读 `tui.select.confirm` / `tui.select.cancel`。
+
 #### 1.34 ✅ 已满足/结构不适用
 
 - 图像盖住 overlay：`render.rs:173-175` 每帧清空 `image_rects`，全屏覆盖层提前返回（`:228-231`），
@@ -471,6 +497,10 @@ Klipper 等剪贴板管理器直接丢弃；现在固定 `text/plain`。
 ——靠进程内集合侥幸存活，但没有落盘，重启即丢。
 
 **建议**：把延迟激活集写进会话（或 `agent_dir` 的会话旁挂数据），`/reload` 后按同一入口恢复。
+
+**本次已修**：`/reload` 走 `restore_deferred_activations(&messages)` + `rebuild_tools()`，
+与 resume 同一入口（`worker.rs::dispatch_reload`）；激活依据是已落盘的工具调用历史，不再依赖
+进程内集合。没有另加旁挂文件。
 
 #### 1.36 ✅ 已修：MCP 摘要回退 `initialize.instructions`
 **本次已修**：`Runtime.instructions` 在握手成功时存下 `peer_info().instructions`，
@@ -576,23 +606,26 @@ pi 1.6.1 把 `createMcpResultSchema(outputSchema)` 与 `toMcpModelContent(server
 
 ## 四、数据面（`assets/models/**` 由 `make sync-models` 生成，不要手改）
 
-1. **GPT-6.2**：目录里目前只有 `gpt-6-astra` / `gpt-6-sol` / `gpt-6.1-sol`
+1. **GPT-6.2 ✅已改**（`default_model_id` 的 `openai` / `azure` → `gpt-6.2-sol`）：目录里目前只有 `gpt-6-astra` / `gpt-6-sol` / `gpt-6.1-sol`
    （`src/core/model_resolver.rs:1364-1367` 一带），而上游 `openai` / `azure` / `openai-codex` 的默认
    已改 `gpt-6.2-sol`。prux 删了 `openai-codex`（`model_resolver.rs:2240`），只需补 openai/azure
    两个 provider 的默认值。两者都拒绝 `off`/`minimal`，`off` 档不可用。
-2. **ant-ling**：默认模型仍是退役的 `Ring-2.6-1T`（`model_resolver.rs:1353`），上游改
+2. **ant-ling ✅已改**（默认改 `Ling-3.1-flash`，`thinkingFormat` 按 `deepseek` 别名接受）：默认模型仍是退役的 `Ring-2.6-1T`（`model_resolver.rs:1353`），上游改
    `Ling-3.1-flash` 并从 models.dev 的 `bailing` 目录加载；`thinkingFormat: "ant-ling"` 应作为
    `"deepseek"` 的别名接受（prux 现为独立分支，`:618`）。
-3. **Qwen Token Plan**：网关仍是 `maas.aliyuncs.com`（`src/core/auth.rs:361-362`、
+3. **Qwen Token Plan ✅已改**（`login_registry` 四个套餐换成新网关，`api_key_env_var` 拆成四个变量，
+旧的两个共享变量不再读取）：网关仍是 `maas.aliyuncs.com`（`src/core/auth.rs:361-362`、
    `login_registry.rs:188`），上游换成 `token-plan.maas.{qwencloudapi,qianwenaiapi}.com`；
    Individual 没有 `qwen4-max`/`deepseek-v4.1-flash`；缺四个分套餐 key 变量
    （`QWEN_TOKEN_PLAN_TEAM_API_KEY`、`QWEN_TOKEN_PLAN_TEAM_CN_API_KEY`、
-   `QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY`、`QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY`，旧的共享变量继续有效）。
+   `QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY`、`QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY`；上游说旧的共享变量继续
+   有效，prux 不保留该回退，只用四个新变量）。
 4. **下线模型清理**：`gpt-5-chat-latest`（openai/azure）、Groq 的 `llama-3.1-8b-instant` /
    `llama-3.3-70b-versatile` / `qwen/qwen3.6-27b` 仍应剔除；Groq 侧规则是「models.dev 标 deprecated 就跳过」。
-5. **`compat` 声明**：`requiresNonNullAssistantContent` 已能读但目录里 0 条声明（见 1.11）；
-   `supportsDeveloperRole` 需按 baseUrl 补；Google 的 `supportsStrictMode` 待 1.10 落地后才有效
-   （`src/core/provider/google.rs:549-560` 现在根本不发 strict）。
+5. **`compat` 声明**：`supportsDeveloperRole` ✅已在代码侧按 baseUrl 派生（见 1.11），目录不必补声明；
+   `requiresNonNullAssistantContent` 已能读但目录里 0 条声明——prux 无 cloudflare provider，**判定不适用**；
+   Google 的 `supportsStrictMode` **仍未接线**（`google.rs` 根本不发 strict，1.10 只覆盖了
+   completions / responses / anthropic 三处）。
 6. **不适用**：`cloudflare-*` 默认模型、llama.cpp 端口、`mistral-*` 默认模型、Bedrock
    `compat.supportsReasoningReplay`、Anthropic message threads 的默认放宽、`/llama` 命令——
    prux 无这些 provider/扩展。

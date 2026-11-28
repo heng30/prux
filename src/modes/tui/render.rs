@@ -33,7 +33,10 @@ use super::{
     theme::{Theme, color},
 };
 use crate::{
-    core::extensions::{BannerLine, FooterLine, OverlaySize},
+    core::{
+        extensions::{BannerLine, FooterLine, OverlaySize},
+        keybindings,
+    },
     utils::{glyphs::DEF_SCROLLBAR_THUMB, terminal_caps::hyperlinks_enabled, terminal_image},
 };
 use image::ImageRect;
@@ -65,6 +68,12 @@ type VisibleLines = (
 
 /// 内联图片相对消息文本区的左内边距（列）：与消息正文的 1 列内边距一致。
 const IMAGE_LEFT_PAD: u16 = 1;
+
+/// 提示行里某个动作首个绑定键的展示文本；动作未绑定时回退 `fallback`。
+/// 用户改过 `keybindings.json` 后提示显示真实绑定值，不再写死键名。
+pub(super) fn key_hint(action: &str, fallback: &str) -> String {
+    keybindings::key_display(action).unwrap_or_else(|| fallback.to_string())
+}
 
 /// 布局高度计算（可测试）：返回 (状态区行数, 待发送区行数, 输入区行数)
 /// 状态区固定 1 行，仅在项目信任询问时按内容撑高；待发送区仅在存在排队 steer 时占行；

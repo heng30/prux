@@ -358,8 +358,10 @@ pub fn api_key_env_var(provider: &str) -> Option<&'static str> {
         "nvidia" => "NVIDIA_API_KEY",
         "openai" => "OPENAI_API_KEY",
         "openrouter" => "OPENROUTER_API_KEY",
-        "qwen-token-plan" | "qwen-token-plan-individual" => "QWEN_TOKEN_PLAN_API_KEY",
-        "qwen-token-plan-cn" | "qwen-token-plan-individual-cn" => "QWEN_TOKEN_PLAN_CN_API_KEY",
+        "qwen-token-plan" => "QWEN_TOKEN_PLAN_TEAM_API_KEY",
+        "qwen-token-plan-cn" => "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+        "qwen-token-plan-individual" => "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+        "qwen-token-plan-individual-cn" => "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
         "together" => "TOGETHER_API_KEY",
         "typesafe" => "TYPESAFE_API_KEY",
         "vercel-ai-gateway" => "AI_GATEWAY_API_KEY",
@@ -1104,10 +1106,21 @@ mod tests {
             api_key_env_var("github-copilot"),
             Some("COPILOT_GITHUB_TOKEN")
         );
-        assert_eq!(
-            api_key_env_var("qwen-token-plan-cn"),
-            Some("QWEN_TOKEN_PLAN_CN_API_KEY")
-        );
+        // 四个 Qwen Token Plan 套餐各有独立环境变量（旧的两个共享变量不再回退）
+        for (provider, name) in [
+            ("qwen-token-plan", "QWEN_TOKEN_PLAN_TEAM_API_KEY"),
+            ("qwen-token-plan-cn", "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY"),
+            (
+                "qwen-token-plan-individual",
+                "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+            ),
+            (
+                "qwen-token-plan-individual-cn",
+                "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
+            ),
+        ] {
+            assert_eq!(api_key_env_var(provider), Some(name), "{provider}");
+        }
         assert_eq!(
             api_key_env_var("zai-coding-cn"),
             Some("ZAI_CODING_CN_API_KEY")

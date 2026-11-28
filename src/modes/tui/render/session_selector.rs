@@ -207,23 +207,26 @@ fn render_empty_hint(
         return;
     }
 
+    let show_all = super::key_hint("app.session.toggleNamedFilter", "ctrl+n");
     let msg = match s.name_filter {
         NameFilter::Named => {
             if s.scope == Scope::All {
-                "No named sessions found. Press ctrl+n to show all."
+                format!("No named sessions found. Press {show_all} to show all.")
             } else {
-                "No named sessions in current folder. Press ctrl+n to show all, or Tab to view all."
+                format!(
+                    "No named sessions in current folder. Press {show_all} to show all, or Tab to view all."
+                )
             }
         }
         NameFilter::All => {
             if s.scope == Scope::All {
-                "No sessions found"
+                "No sessions found".to_string()
             } else {
-                "No sessions in current folder. Press Tab to view all."
+                "No sessions in current folder. Press Tab to view all.".to_string()
             }
         }
     };
-    let (m, _) = utils::display::truncate_display(msg, width);
+    let (m, _) = utils::display::truncate_display(&msg, width);
     lines.push(Line::from(Span::styled(format!("  {}", m), *muted)));
     lines.push(Line::from(""));
 }

@@ -589,6 +589,20 @@ fn parse_allowed_fallback_models(v: Option<&Value>) -> Vec<AllowedFallbackModel>
         .collect()
 }
 
+/// 是否 `api.openai.com` 官方端点：只有它支持 `developer` role，Azure / OpenRouter 等发 `system`。
+fn is_openai_api_host(base_url: &str) -> bool {
+    let authority = base_url
+        .rsplit("://")
+        .next()
+        .unwrap_or(base_url)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host.split(':').next().unwrap_or(host);
+    host.eq_ignore_ascii_case("api.openai.com")
+}
+
 /// 按 provider/baseUrl 探测 openai 兼容层的 thinkingFormat / supportsReasoningEffort。
 fn detect_compat(provider: &str, base_url: &str) -> (&'static str, bool) {
     let base = base_url.to_ascii_lowercase();
@@ -609,14 +623,13 @@ fn detect_compat(provider: &str, base_url: &str) -> (&'static str, bool) {
     let is_deepseek = provider == "deepseek" || base.contains("deepseek.com");
     let is_grok = provider == "xai" || base.contains("api.x.ai");
 
-    let format = if is_deepseek {
+    let format = if is_deepseek || is_ant_ling {
+        // ant-ling 是 deepseek 格式的别名（目录里 ant-ling 模型的 `thinkingFormat` 均写 deepseek）
         "deepseek"
     } else if is_zai {
         "zai"
     } else if is_together {
         "together"
-    } else if is_ant_ling {
-        "ant-ling"
     } else if is_openrouter {
         "openrouter"
     } else {
@@ -788,6 +801,10 @@ fn find_model_impl(provider: &str, model_id: &str, kind: Option<ModelType>) -> R
                 .unwrap_or("")
                 .to_string();
             let (detected_format, detected_supports_effort) = detect_compat(provider, &base_url);
+            let supports_developer_role = compat
+                .get("supportsDeveloperRole")
+                .and_then(|v| v.as_bool())
+                .unwrap_or_else(|| is_openai_api_host(&base_url));
 
             return Ok(ModelEntry {
                 id: id.to_string(),
@@ -846,10 +863,7 @@ fn find_model_impl(provider: &str, model_id: &str, kind: Option<ModelType>) -> R
                 sampling_params: m.get("samplingParams").cloned(),
                 sampling_params_by_thinking_level: m.get("samplingParamsByThinkingLevel").cloned(),
                 cost: m.get("cost").cloned(),
-                supports_developer_role: compat
-                    .get("supportsDeveloperRole")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
+                supports_developer_role,
                 requires_reasoning_content_on_assistant_messages: compat
                     .get("requiresReasoningContentOnAssistantMessages")
                     .and_then(|v| v.as_bool())
@@ -1350,9 +1364,9 @@ pub fn is_known_provider(provider: &str) -> bool {
 /// provider 默认模型表。 查找结果仍需确认存在于基线/动态缓存，否则回退基线第一个条目。
 fn default_model_id(provider: &str) -> Option<&'static str> {
     Some(match provider {
-        "ant-ling" => "Ring-2.6-1T",
+        "ant-ling" => "Ling-3.1-flash",
         "anthropic" => "claude-opus-5-5",
-        "azure" => "gpt-6.1-sol",
+        "azure" => "gpt-6.2-sol",
         "baseten" => "zai-org/GLM-5.3",
         "cerebras" => "gpt-oss-120b",
         "deepseek" => "deepseek-v4-pro",
@@ -1368,7 +1382,7 @@ fn default_model_id(provider: &str) -> Option<&'static str> {
         "moonshotai" => "kimi-k2.7-code",
         "moonshotai-cn" => "kimi-k2.7-code",
         "nvidia" => "nvidia/nemotron-3.5-super-vl-120b-a12b",
-        "openai" => "gpt-6.1-sol",
+        "openai" => "gpt-6.2-sol",
         "opencode" => "kimi-k2.7-code",
         "opencode-go" => "kimi-k3.1-pro",
         "openrouter" => "moonshotai/kimi-k2.7-code",
@@ -1522,6 +1536,18 @@ mod tests {
     }
 
     #[test]
+    fn developer_role_is_derived_from_base_url() {
+        assert!(is_openai_api_host("https://api.openai.com/v1"));
+        assert!(is_openai_api_host("https://api.openai.com"));
+        assert!(is_openai_api_host("https://API.OpenAI.com:443/v1"));
+        assert!(!is_openai_api_host("https://openrouter.ai/api/v1"));
+        assert!(!is_openai_api_host(
+            "https://foo.openai.azure.com/openai/v1"
+        ));
+        assert!(!is_openai_api_host(""));
+    }
+
+    #[test]
     fn detect_compat_matches_pi_detection() {
         // 无特殊 provider/baseUrl → openai + 接受 reasoning_effort
         assert_eq!(
@@ -1544,7 +1570,7 @@ mod tests {
         );
         assert_eq!(
             detect_compat("ant-ling", "https://api.ant-ling.com/v1"),
-            ("ant-ling", false)
+            ("deepseek", false)
         );
         assert_eq!(
             detect_compat("openrouter", "https://openrouter.ai/api/v1"),
@@ -2271,7 +2297,7 @@ mod tests {
         assert_eq!(m, "kimi-k2.7-code");
         let (p, m, _) = resolve_provider_model(Some("openai"), None, &s).unwrap();
         assert_eq!(p, "openai");
-        assert_eq!(m, "gpt-6.1-sol");
+        assert_eq!(m, "gpt-6.2-sol");
         // CLI 显式模型/设置优先于回退
         let (p, m, _) = resolve_provider_model(None, Some("deepseek/deepseek-v4-pro"), &s).unwrap();
         assert_eq!(p, "deepseek");
@@ -2366,7 +2392,7 @@ mod tests {
         );
         assert_eq!(
             default_model_for("openai").unwrap(),
-            ("openai".to_string(), "gpt-6.1-sol".to_string())
+            ("openai".to_string(), "gpt-6.2-sol".to_string())
         );
         assert_eq!(
             default_model_for("google").unwrap(),

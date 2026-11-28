@@ -867,8 +867,8 @@ impl App {
 
     /// 当前是否有对话框在等用户（OSC 7501 的 `blocked` 状态）。
     ///
-    /// 把**扩展覆盖层**、**扩展对话框**（`PanelKind::Custom`）与**登录流程**算作阻塞；
-    /// 项目信任、会话修复等内置确认面板不上报。每次上报前从当前栈顶面板/覆盖层派生，
+    /// 把**扩展覆盖层**、**扩展对话框**（`PanelKind::Custom`）、**登录流程**与**项目信任**
+    /// 算作阻塞；会话修复等内置确认面板不上报。每次上报前从当前栈顶面板/覆盖层派生，
     /// 所以不需要在各面板开关处成对维护。
     pub fn program_status_blocked(&self) -> Option<BlockedStatus> {
         if let Some(overlay) = &self.overlay {
@@ -892,6 +892,7 @@ impl App {
             | PanelKind::LoginKey
             | PanelKind::LoginOauth => BlockedKind::Auth,
             PanelKind::Custom(_) => BlockedKind::Question,
+            PanelKind::ProjectTrust | PanelKind::ProjectTrustDialog => BlockedKind::Permission,
             _ => return None,
         };
         Some(BlockedStatus::new(kind, layer.title.clone()))
@@ -1284,6 +1285,17 @@ mod tests {
         let blocked = app.program_status_blocked().unwrap();
         assert_eq!(blocked.kind, BlockedKind::Question);
         assert_eq!(blocked.message, "tasks");
+
+        // 项目信任面板 → permission（等用户授权）
+        app.ext_settings.visible = false;
+        app.panel.open(
+            PanelKind::ProjectTrust,
+            "Trust project folder?".to_string(),
+            Vec::new(),
+        );
+        let blocked = app.program_status_blocked().unwrap();
+        assert_eq!(blocked.kind, BlockedKind::Permission);
+        assert_eq!(blocked.message, "Trust project folder?");
     }
 
     /// 扩展覆盖层（`ctx.ui.custom()`）显示期间同样上报 blocked，标题取覆盖层标题。
