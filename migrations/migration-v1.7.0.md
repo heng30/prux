@@ -3,7 +3,8 @@
 > **来源**：pi 仓库 tag `v1.5.2` → `v1.7.0`（含 `[1.6.0]` / `[1.6.1]` / `[1.7.0]` 三段，末尾另记
 > `[Unreleased]`）各包 `packages/*/CHANGELOG.md`，逐条对照 prux 现码核对（引用点写了 `文件:行号`）。
 > prux 基线：pi **1.5.2**（上一份指南 `migrations/migration-v1.5.2.md` 已收口）。
-> 本文件只做判定，代码与数据面尚未改动（`Cargo.toml` / `migrations/sync.md` 仍是 1.5.2）。
+> 状态：第一节的 🔧 条目与第二节的 2.4 / 2.5 已陆续移植（各条末尾的「本次已修」写明落点）；
+> 仍待处理的是标 ⚠️ 的核对项、第二节其余新增能力与第四节数据面。
 >
 > **收录规则**：只收录 ① prux 已实现功能的 bug 修复/行为变更 ② 1.5.2→1.7.0 区间内 pi 新增的能力。
 > prux 没有、且在本区间之前就已存在的 pi 能力（Bedrock、Radar/Radius、openai-codex、Codex CLI、
@@ -20,9 +21,9 @@
 
 | 分类 | 条目 | 数量 |
 |---|---|---|
-| 🔧 应修（改动明确、收益直接） | 1.1、1.3–1.5、1.8–1.10、1.13–1.15、1.18、1.21–1.23、1.27–1.32、1.36 | 21 |
+| 🔧 应修（改动明确、收益直接） | 1.1、1.3–1.5、1.8–1.10、1.13–1.15、1.18、1.21–1.23、1.28–1.32、1.36 | 20 |
 | ⚠️ 需核对（口径/实测依赖） | 1.2、1.6、1.11、1.12、1.16、1.19、1.20、1.24、1.25、1.26（最后一条）、1.33、1.35 | 12 |
-| ✅ 已满足 / ❌ 不适用 | 1.7、1.17、1.34、1.37、第三节、第五节 | — |
+| ✅ 已满足 / ❌ 不适用 / 明确不修 | 1.7、1.17、1.34、1.37、**1.27（依赖内部，等上游）**、第三节、第五节 | — |
 | 🆕 新增能力（候选移植） | 2.1–2.9 | 9 |
 | 数据面（需 `sync-models` + 代码侧默认表） | 第四节 | 6 组 |
 
@@ -35,7 +36,7 @@
    1.3/1.4（bash 截断与临时文件失败）、1.5（Windows Git Bash 探测）。
 3. **P2 协议正确性**：1.10（strict 工具三处）、1.11（`developer` role 与 `requiresNonNullAssistantContent`）、
    1.12（Gemini 前缀 ID 与 block 原因）、1.16（Copilot 缓存字段接线）。
-4. **P3 渲染/终端**：1.27–1.32（Kitty 图像、超链接上限、历史去重、剪贴板 MIME、Mermaid 提示）、
+4. **P3 渲染/终端**：1.28–1.32（清屏后图片重传、超链接上限、历史去重、剪贴板 MIME、Mermaid 提示）、
    1.33（键位提示取配置）。
 5. **P4 新能力**：2.1/2.2（OSC 7577 + `--agent-dir`）、2.3/2.4（codemode 图片与 `responseId`）、
    2.6/2.7（ext 对话框 kind、逐条 notices 设置）。
@@ -316,7 +317,12 @@ stderr，同一问题只报一次（SDK 侧 `takeUnreportedDiagnostics()`）。
 
 **建议**：`config_value_configured` 对 `!` 开头实际跑一次（结果短缓存），失败返回未配置 + 原因。
 
-#### 1.23 🔧 `showCacheMissNotices` 未拆成四个 notices 设置
+#### 1.23 ✅ 已修：`showCacheMissNotices` 已拆成逐类别的 notices 设置
+**本次已修**：`NoticeKind` + `read_notice` / `write_notice`（`src/core/settings_manager.rs`），
+键为 `notices.{cacheMisses,cacheWarming,compactionCosts,reasoningDrops}`；未单独设置的类别回退到旧键
+`showCacheMissNotices`（等价于旧值迁移，不额外写盘）。TUI `/settings` 与 GUI 设置面板各给
+「Cache miss notices」「Cache warming notices」两条；压缩费用与推理丢弃两类目前没有发提示的点，
+只保留 schema 键。
 
 **pi 1.6.1 Breaking + New**：单项 `showCacheMissNotices` 被换成 `notices.cacheMisses`、
 `notices.cacheWarming`、`notices.compactionCosts`、`notices.reasoningDrops`（在 `/settings` 的 Notices
@@ -368,7 +374,12 @@ Unix 侧给 SIGTSTP 装 handler（先 `restore_terminal_modes`，`SIGCONT` 后�
 
 ### D. TUI / 终端 / 渲染
 
-#### 1.27 🔧 Kitty 图像 ID 不在有符号 32 位范围内（Konsole 丢图）
+#### 1.27 ❌ 明确不修：Kitty 图像 ID 不在有符号 32 位范围内（Konsole 丢图）
+**结论：不修。** ID 由 `ratatui-image` 的 `Picker::new_protocol_raw` 内部生成（`rand::random::<u32>()`），
+`Kitty` 的字段与 `new_protocol` 用到的 `needs_resize` / `round_pixel_size_to_cells` 都是私有，
+prux 侧无法注入自己的 ID；唯一能做到的是 repatch 或复刻它的缩放/补边/切块逻辑，两者都不划算
+（维护一个 vendored 副本，还可能与上游渲染漂移）。影响面限于按有符号 32 位解析 ID 的终端（主要是
+Konsole），kitty / WezTerm 接受无符号 ID，sixel / iTerm2 / halfblocks 不受影响。等上游修复后再擦掉这条。
 
 **pi 1.7.0 Fixed**（#12548）：`allocateImageId()` 改成返回有符号 32 位内的 ID。
 
@@ -377,7 +388,9 @@ Unix 侧给 SIGTSTP 装 handler（先 `restore_terminal_modes`，`SIGCONT` 后�
 
 **建议**：自己生成 ID 后传给 picker（或包一层 `& 0x7fff_ffff`）。
 
-#### 1.28 🔧 全屏整帧重绘后 Kitty 图像不再显示
+#### 1.28 ✅ 已修：全屏重绘后图片重新传输
+**本次已修**：`render_tick` 的 `full_redraw` 分支在 `terminal.clear()` 后调 `render::image::reset_cache()`
+（`src/modes/tui.rs`），缓存与一次性传输闩一起丢掉，下一帧重新编码并传输。
 
 **pi 1.6.0 Fixed**（#12010）：清屏让 Kitty 释放了缓存数据，随后的重绘尝试复用已失效的缓存。
 
@@ -459,7 +472,10 @@ Klipper 等剪贴板管理器直接丢弃；现在固定 `text/plain`。
 
 **建议**：把延迟激活集写进会话（或 `agent_dir` 的会话旁挂数据），`/reload` 后按同一入口恢复。
 
-#### 1.36 🔧 MCP 服务器摘要缺 `initialize` instructions 回退
+#### 1.36 ✅ 已修：MCP 摘要回退 `initialize.instructions`
+**本次已修**：`Runtime.instructions` 在握手成功时存下 `peer_info().instructions`，
+`McpManager::server_instructions` 用 `try_lock` 读它；`servers_section()` 在配置没写 `description`
+时回退该文本（`src/extensions/mcp/manager.rs`、`src/extensions/mcp.rs`）。
 
 **pi 1.6.0 Added**：系统提示词里服务器的单行摘要 = 配置 `description` 首行，否则
 `initialize` 返回的 instructions 首行。

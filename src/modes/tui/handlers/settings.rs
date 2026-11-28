@@ -239,7 +239,12 @@ impl App {
         match id {
             "autocompact" => self.apply_change_autocompact(new_value),
             "cache-warming-mode" => self.apply_change_cache_warming(new_value),
-            "cache-miss-notices" => self.apply_change_cache_miss_notices(new_value),
+            "cache-miss-notices" => {
+                self.apply_change_notice(settings_manager::NoticeKind::CacheMisses, new_value)
+            }
+            "cache-warming-notices" => {
+                self.apply_change_notice(settings_manager::NoticeKind::CacheWarming, new_value)
+            }
             "expose-session-env" => self.apply_change_expose_session_env(new_value),
             "steering-mode" => self.apply_change_steering_mode(new_value),
             "follow-up-mode" => self.apply_change_follow_up_mode(new_value),
@@ -326,13 +331,13 @@ impl App {
         }
     }
 
-    /// 设置项切换：showCacheMissNotices 写盘并持久化
+    /// 设置项切换：`notices.<kind>` 写盘并持久化
     ///
     /// 事件到达时按磁盘值判断（[`events::apply_sink_cache_warm`]），无需内存镜像。
-    fn apply_change_cache_miss_notices(&mut self, new_value: &str) {
+    fn apply_change_notice(&mut self, kind: settings_manager::NoticeKind, new_value: &str) {
         self.persist(
-            "showCacheMissNotices",
-            settings_manager::write_settings_show_cache_miss_notices(new_value == "true"),
+            "notices",
+            settings_manager::write_notice(kind, new_value == "true"),
         );
     }
 
@@ -1162,7 +1167,11 @@ mod tests {
     #[test]
     fn cache_miss_notices_toggle_persists_and_updates_value() {
         let _ad = crate::test_support::AgentDirGuard::temp();
-        crate::core::settings_manager::write_settings_show_cache_miss_notices(false).ok();
+        crate::core::settings_manager::write_notice(
+            crate::core::settings_manager::NoticeKind::CacheMisses,
+            false,
+        )
+        .ok();
         let mut app = App::new();
         open_sel_on(&mut app);
         let idx = app
@@ -1175,12 +1184,18 @@ mod tests {
 
         app.apply_change("cache-miss-notices", "true");
         assert!(
-            crate::core::settings_manager::read_settings_show_cache_miss_notices(),
+            crate::core::settings_manager::read_notice(
+                crate::core::settings_manager::NoticeKind::CacheMisses
+            ),
             "切换应写盘"
         );
         assert_eq!(app.settings_selector.items[idx].current_value, "true");
 
         // 恢复默认，避免影响其他测试
-        crate::core::settings_manager::write_settings_show_cache_miss_notices(false).ok();
+        crate::core::settings_manager::write_notice(
+            crate::core::settings_manager::NoticeKind::CacheMisses,
+            false,
+        )
+        .ok();
     }
 }

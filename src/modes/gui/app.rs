@@ -714,9 +714,11 @@ impl GuiApp {
                     self.busy = true;
                 }
             }
-            // 缓存保温回执（`showCacheMissNotices` 关闭时不打扰）：
+            // 缓存保温回执（`notices.cacheWarming` 关闭时不打扰）：
             // 保温在后台跑，worker 排空回执后发这条事件
-            "cache_warm" if settings_manager::read_settings_show_cache_miss_notices() => {
+            "cache_warm"
+                if settings_manager::read_notice(settings_manager::NoticeKind::CacheWarming) =>
+            {
                 let cost = event.get("cost").and_then(|v| v.as_f64()).unwrap_or(0.0);
                 let note = if event
                     .get("extensionOverride")

@@ -89,7 +89,7 @@ pub const KNOWN_SETTINGS_KEYS: &[&str] = &[
     "sessionShareDestination",
     "shellCommandPrefix",
     "shellPath",
-    "showCacheMissNotices",
+    "notices",
     "showImages",
     "skills",
     "skipUpdateVersion",
@@ -1345,17 +1345,59 @@ pub fn write_settings_cache_warming(mode: &str) -> Result<String> {
     Ok(normalized.to_string())
 }
 
-/// settings.json: showCacheMissNotices（缓存保温通知，默认 false）
-pub fn read_settings_show_cache_miss_notices() -> bool {
-    settings_value()
-        .get("showCacheMissNotices")
+/// 转录里的花费类提示类别：`settings.json` 的 `notices.<key>` 四个开关。
+///
+/// 开关只决定「提不提示」，不影响提示产生的花费本身。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
+#[strum(serialize_all = "camelCase")]
+pub enum NoticeKind {
+    /// 缓存未命中的代价提示。
+    CacheMisses,
+    /// 缓存保温的代价提示。
+    CacheWarming,
+    /// 上下文压缩的花费提示。
+    CompactionCosts,
+    /// 供应商没有返回推理内容时的提示。
+    ReasoningDrops,
+}
+
+impl NoticeKind {
+    /// 该类别在 `settings.json` 里的键名（`notices` 对象内的键）。
+    pub fn key(self) -> &'static str {
+        self.into()
+    }
+}
+
+/// settings.json: `notices.<kind>`（默认 false）。
+///
+/// 拆分前只有一个总开关 `showCacheMissNotices`，四个类别都跟随它；新键存在时以新键为准。
+pub fn read_notice(kind: NoticeKind) -> bool {
+    let v = settings_value();
+    if let Some(enabled) = v
+        .pointer(&format!("/notices/{}", kind.key()))
+        .and_then(|v| v.as_bool())
+    {
+        return enabled;
+    }
+    v.get("showCacheMissNotices")
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
 }
 
-/// 写回 settings.json 的 showCacheMissNotices。
-pub fn write_settings_show_cache_miss_notices(enabled: bool) -> Result<()> {
-    write_settings_value("showCacheMissNotices", serde_json::json!(enabled))
+/// 写回 settings.json 的 `notices.<kind>`（`notices` 不是对象时整块重建成对象）。
+pub fn write_notice(kind: NoticeKind, enabled: bool) -> Result<()> {
+    let key = kind.key();
+    modify_global_settings(|obj| {
+        let notices = obj
+            .entry("notices".to_string())
+            .or_insert_with(|| Value::Object(Default::default()));
+        if !notices.is_object() {
+            *notices = Value::Object(Default::default());
+        }
+        if let Some(map) = notices.as_object_mut() {
+            map.insert(key.to_string(), serde_json::json!(enabled));
+        }
+    })
 }
 
 /// settings.json: steeringMode（/settings Steering mode；缺失默认 one-at-a-time）。

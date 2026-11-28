@@ -1101,11 +1101,14 @@ impl GuiApp {
                     !settings_manager::read_settings_expose_session_environment(),
                 )
             }
-            SettingKey::ShowCacheMissNotices => {
-                settings_manager::write_settings_show_cache_miss_notices(
-                    !settings_manager::read_settings_show_cache_miss_notices(),
-                )
-            }
+            SettingKey::NoticesCacheMisses => settings_manager::write_notice(
+                settings_manager::NoticeKind::CacheMisses,
+                !settings_manager::read_notice(settings_manager::NoticeKind::CacheMisses),
+            ),
+            SettingKey::NoticesCacheWarming => settings_manager::write_notice(
+                settings_manager::NoticeKind::CacheWarming,
+                !settings_manager::read_notice(settings_manager::NoticeKind::CacheWarming),
+            ),
             SettingKey::SteeringMode => {
                 let next = match settings_manager::read_settings_steering_mode().as_str() {
                     "all" => "one-at-a-time",

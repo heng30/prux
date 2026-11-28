@@ -175,6 +175,8 @@ struct Runtime {
     last_used: Option<Instant>,
     /// 最近一次连接失败的错误信息。
     error: Option<String>,
+    /// 握手时服务器给的 `initialize.instructions`（没给则为 None）。
+    instructions: Option<String>,
 }
 
 impl Runtime {
@@ -735,6 +737,9 @@ impl McpManager {
 
         match result {
             Ok(client) => {
+                runtime.instructions = client
+                    .peer_info()
+                    .and_then(|info| info.instructions.clone());
                 runtime.client = Some(client);
                 runtime.last_used = Some(Instant::now());
                 runtime.error = None;
@@ -745,6 +750,16 @@ impl McpManager {
                 Err(error)
             }
         }
+    }
+
+    /// 已连接服务器的 `initialize.instructions`。
+    ///
+    /// 只在运行态当前空闲时读取（`try_lock`）：系统提示渲染是同步路径，不能等着一台正在
+    /// 处理请求的服务器，读不到就当作没给。
+    pub fn server_instructions(&self, server_name: &str) -> Option<String> {
+        let runtime = self.inner.runtimes.get(server_name)?.clone();
+        let guard = runtime.try_lock().ok()?;
+        guard.instructions.clone()
     }
 
     /// 取服务器的共享运行态；未配置的服务器返回 `ServerNotConfigured`。

@@ -403,9 +403,9 @@ impl App {
     }
 
     /// 缓存保温回执（worker `drain_cache_warm` 发的 `cache_warm` 事件）。
-    /// 仅当 settings `showCacheMissNotices` 开启时提示。
+    /// 仅当 settings `notices.cacheWarming` 开启时提示。
     pub fn apply_sink_cache_warm(&mut self, event: &Value) {
-        if !core::settings_manager::read_settings_show_cache_miss_notices() {
+        if !core::settings_manager::read_notice(core::settings_manager::NoticeKind::CacheWarming) {
             return;
         }
 
@@ -1468,9 +1468,9 @@ mod tests {
         }
     }
 
-    /// pi `showCacheMissNotices`：默认不提示保温；开启后提示成本（含扩展覆盖标注）。
+    /// `notices.cacheWarming`：默认不提示保温；开启后提示成本（含扩展覆盖标注）。
     #[test]
-    fn cache_warm_notice_is_gated_by_show_cache_miss_notices() {
+    fn cache_warm_notice_is_gated_by_notices_cache_warming() {
         let _ad = crate::test_support::AgentDirGuard::temp();
         let mut app = App::new();
         let event = serde_json::json!({ "type": "cache_warm", "cost": 0.030015 });
@@ -1478,7 +1478,11 @@ mod tests {
         app.apply_sink_cache_warm(&event);
         assert!(app.system_messages.is_empty(), "默认不提示保温");
 
-        crate::core::settings_manager::write_settings_show_cache_miss_notices(true).unwrap();
+        crate::core::settings_manager::write_notice(
+            crate::core::settings_manager::NoticeKind::CacheWarming,
+            true,
+        )
+        .unwrap();
         app.apply_sink_cache_warm(&event);
         assert_eq!(app.system_messages.len(), 1);
         let text = crate::modes::tui::app::sys_msg_text(&app.system_messages[0].1);

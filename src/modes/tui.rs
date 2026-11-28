@@ -1029,6 +1029,9 @@ fn render_tick(
             context: "failed to clear terminal".to_string(),
             source: e,
         })?;
+        // 清屏会让 Kitty 释放已传的图片数据，而每个图片协议的传输闩是一次性的；
+        // 不丢缓存就只能画出空白占位。
+        render::image::reset_cache();
         st.full_redraw = false;
         st.dirty = true;
     }

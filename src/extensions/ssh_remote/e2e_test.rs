@@ -14,7 +14,8 @@ use russh::{
 };
 use russh_sftp::{
     protocol::{
-        Attrs, Data, File as SftpFile, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode,
+        Attrs, Data, File as SftpFile, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status,
+        StatusCode,
     },
     server::Handler as SftpHandler,
 };
@@ -67,6 +68,11 @@ struct TestSession {
 }
 
 /// 把远端绝对路径映射到临时目录下的本地路径
+/// SFTP 句柄在这里就是路径字节，转成字符串给本地路径拼接用。
+fn handle_path(handle: &SftpHandle) -> String {
+    String::from_utf8_lossy(handle.as_bytes()).into_owned()
+}
+
 fn local_path(root: &Path, remote: &str) -> PathBuf {
     // exec 的 `pwd -P` 给的是宿主的绝对路径；真实 SFTP 与 exec 共享同一个文件系统，
     // 所以已经落在 root 里的路径要原样使用，不能再拼一次 root
@@ -250,12 +256,12 @@ impl SftpHandler for LocalSftp {
         }
         Ok(Handle {
             id,
-            handle: filename,
+            handle: filename.into(),
         })
     }
 
     /// 关闭文件
-    async fn close(&mut self, id: u32, _handle: String) -> Result<Status, Self::Error> {
+    async fn close(&mut self, id: u32, _handle: SftpHandle) -> Result<Status, Self::Error> {
         Ok(ok_status(id))
     }
 
@@ -263,12 +269,12 @@ impl SftpHandler for LocalSftp {
     async fn read(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         len: u32,
     ) -> Result<Data, Self::Error> {
         use std::io::{Read, Seek, SeekFrom};
-        let path = local_path(&self.root, &handle);
+        let path = local_path(&self.root, &handle_path(&handle));
         let mut file = std::fs::File::open(&path).map_err(|e| io_status(&e))?;
         file.seek(SeekFrom::Start(offset))
             .map_err(|e| io_status(&e))?;
@@ -285,12 +291,12 @@ impl SftpHandler for LocalSftp {
     async fn write(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, Self::Error> {
         use std::io::{Seek, SeekFrom, Write};
-        let path = local_path(&self.root, &handle);
+        let path = local_path(&self.root, &handle_path(&handle));
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| io_status(&e))?;
         }
@@ -327,18 +333,22 @@ impl SftpHandler for LocalSftp {
     }
 
     /// 句柄元数据（句柄就是路径）
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, Self::Error> {
-        self.stat(id, handle).await
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
+        self.stat(id, handle_path(&handle)).await
     }
 
     /// 打开目录：句柄用路径
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
         self.open_dirs.insert(path.clone(), false);
-        Ok(Handle { id, handle: path })
+        Ok(Handle {
+            id,
+            handle: path.into(),
+        })
     }
 
     /// 列目录：第一次返回全部条目，之后 EOF
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, Self::Error> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
+        let handle = handle_path(&handle);
         if self.open_dirs.get(&handle).copied().unwrap_or(true) {
             return Err(StatusCode::Eof);
         }

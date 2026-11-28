@@ -178,7 +178,9 @@ pub enum SettingKey {
     /// 把会话环境变量暴露给工具
     ExposeSessionEnvironment,
     /// 缓存未命中提示
-    ShowCacheMissNotices,
+    NoticesCacheMisses,
+    /// 缓存保温提示
+    NoticesCacheWarming,
     /// 转向（steering）模式：逐个循环 queued / immediateInterrupt / immediate
     SteeringMode,
     /// 追问（follow-up）模式：循环排队 / 立即

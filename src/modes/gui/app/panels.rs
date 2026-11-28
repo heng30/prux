@@ -1265,9 +1265,21 @@ pub(super) fn settings_entries(theme_dark: bool) -> Vec<Entry> {
         ),
         row(
             "Cache miss notices",
-            on_off(settings_manager::read_settings_show_cache_miss_notices()).into(),
-            "",
-            Action::ToggleSetting(SettingKey::ShowCacheMissNotices),
+            on_off(settings_manager::read_notice(
+                settings_manager::NoticeKind::CacheMisses,
+            ))
+            .into(),
+            "Notice the cost of a cache miss",
+            Action::ToggleSetting(SettingKey::NoticesCacheMisses),
+        ),
+        row(
+            "Cache warming notices",
+            on_off(settings_manager::read_notice(
+                settings_manager::NoticeKind::CacheWarming,
+            ))
+            .into(),
+            "Notice the cost of warming the prompt cache",
+            Action::ToggleSetting(SettingKey::NoticesCacheWarming),
         ),
         row(
             "Mermaid",

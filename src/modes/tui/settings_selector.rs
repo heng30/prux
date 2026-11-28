@@ -438,21 +438,34 @@ impl SettingsSelector {
             current_value: if mermaid { "true" } else { "false" }.to_string(),
             kind: SettingKind::Cycle(vec!["true".to_string(), "false".to_string()]),
         });
-        // 缓存未命中/保温提示：每次提示都关涉真实花费，故只读全局 settings
-        items.push(SettingItem {
-            id: "cache-miss-notices",
-            label: "Cache miss notices".to_string(),
-            description:
-                "Show notices for cache costs (warming, misses) and provider recovery diagnostics"
-                    .to_string(),
-            current_value: if settings_manager::read_settings_show_cache_miss_notices() {
-                "true"
-            } else {
-                "false"
-            }
-            .to_string(),
-            kind: SettingKind::Cycle(vec!["true".to_string(), "false".to_string()]),
-        });
+        // 缓存未命中/保温提示：每条提示都关涉真实花费，故各给一个开关（只读全局 settings）
+        for (id, label, description, notices_kind) in [
+            (
+                "cache-miss-notices",
+                "Cache miss notices",
+                "Notice the cost of a cache miss",
+                settings_manager::NoticeKind::CacheMisses,
+            ),
+            (
+                "cache-warming-notices",
+                "Cache warming notices",
+                "Notice the cost of warming the prompt cache",
+                settings_manager::NoticeKind::CacheWarming,
+            ),
+        ] {
+            items.push(SettingItem {
+                id,
+                label: label.to_string(),
+                description: description.to_string(),
+                current_value: if settings_manager::read_notice(notices_kind) {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_string(),
+                kind: SettingKind::Cycle(vec!["true".to_string(), "false".to_string()]),
+            });
+        }
         items.push(SettingItem {
             id: "quiet-startup",
             label: "Quiet startup".to_string(),
@@ -706,6 +719,7 @@ mod tests {
                 "Syntax highlight",
                 "Mermaid",
                 "Cache miss notices",
+                "Cache warming notices",
                 "Quiet startup",
                 "LaTeX",
                 "Expose session env",

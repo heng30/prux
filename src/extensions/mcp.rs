@@ -470,7 +470,31 @@ pub fn servers_section() -> Option<String> {
         return None;
     }
 
-    render_servers_section(&enabled_servers()?)
+    let servers: Vec<(String, ServerEntry)> = enabled_servers()?
+        .into_iter()
+        .map(|(name, mut server)| {
+            // 配置里没写 description 时回退服务器自己在握手时给的 instructions，
+            // 否则模型只知道名字、不知道这台服务器是干什么的。
+            if server
+                .description
+                .as_deref()
+                .is_none_or(|d| d.trim().is_empty())
+                && let Some(instructions) = cached_server_instructions(&name)
+            {
+                server.description = Some(instructions);
+            }
+            (name, server)
+        })
+        .collect();
+    render_servers_section(&servers)
+}
+
+/// 已连接服务器的 `initialize.instructions`；管理器还没建或服务器未连接时返回 `None`。
+///
+/// 只读缓存里的管理器：系统提示渲染不能触发配置重载或新连接。
+fn cached_server_instructions(server_name: &str) -> Option<String> {
+    let guard = manager_cache().lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref()?.manager.server_instructions(server_name)
 }
 
 /// 由一份服务器列表渲染 `mcp_servers` 段（[`servers_section`] 的纯函数部分）。
