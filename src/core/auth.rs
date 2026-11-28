@@ -1259,10 +1259,10 @@ mod tests {
             got.sort();
             assert_eq!(got, vec!["deepseek".to_string(), "my-ollama".to_string()]);
 
-            // 命令 apiKey 恒为已配置（不执行）
+            // 命令 apiKey 要解析出值才算已配置
             std::fs::write(
                 agent_dir().join("models.json"),
-                r#"{"providers":{"my-cmd":{"apiKey":"!security find-generic-password"}}}"#,
+                r#"{"providers":{"my-cmd":{"apiKey":"!echo sk-cmd"}}}"#,
             )
             .unwrap();
             let mut got = list_configured_providers();

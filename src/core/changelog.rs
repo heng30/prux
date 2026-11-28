@@ -15,7 +15,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 路径由 `CARGO_PKG_VERSION` 决定，只包含当前版本，不随运行时变化。
 pub const CHANGELOG: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/assets/changelog/v.",
+    "/assets/changelog/v",
     env!("CARGO_PKG_VERSION"),
     ".md",
 ));

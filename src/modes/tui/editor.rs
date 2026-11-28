@@ -851,6 +851,10 @@ impl Editor {
         if text.trim().is_empty() {
             return None;
         }
+        // 已在历史里的 prompt 只挪到最新位置，不再存第二遍（↑/↓ 与 /history 会重复）。
+        if let Some(pos) = self.history.iter().rposition(|h| h == &text) {
+            self.history.remove(pos);
+        }
         self.history.push(text.clone());
         self.history_index = None;
         Some(text)

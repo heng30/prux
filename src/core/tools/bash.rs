@@ -78,6 +78,8 @@ pub struct BashOutcome {
     pub truncated: bool,
     /// 截断时保存完整输出的临时文件路径；未截断为 None。
     pub full_output_path: Option<String>,
+    /// 完整输出文件创建失败的原因（如 `/tmp` 满、配额、无权限）；未尝试或成功为 None。
+    pub full_output_error: Option<String>,
     /// 面向程序化调用方（codemode 脚本）的结构化结果；未拿到退出码（启动失败/超时/取消）时为 None。
     pub structured: Option<Value>,
 }
@@ -170,6 +172,7 @@ fn fail_outcome(text: String) -> BashOutcome {
         timed_out: false,
         truncated: false,
         full_output_path: None,
+        full_output_error: None,
         structured: None,
     }
 }
@@ -212,6 +215,14 @@ pub fn abort_all_bash() -> usize {
 pub(crate) fn find_bash() -> Option<PathBuf> {
     BASH_PATH
         .get_or_init(|| {
+            // Windows：先问 PATH 上的 git 它自己的 Git Bash 在哪。Git 装在 Program Files
+            // 之外时容易漏检，而 PATH 里 System32\bash.exe（WSL 启动器）会先命中，
+            // 命令就跑进 WSL 而不是 Git Bash
+            #[cfg(windows)]
+            if let Some(found) = git_bash_path() {
+                return Some(found);
+            }
+
             let path_var = std::env::var_os("PATH");
             if let Some(paths) = path_var.as_deref().map(std::env::split_paths)
                 && let Some(found) = search_bash_in_paths(paths)
@@ -227,6 +238,24 @@ pub(crate) fn find_bash() -> Option<PathBuf> {
             }
         })
         .clone()
+}
+
+/// 向 PATH 上的 `git` 询问其 Git Bash 路径（`git var GIT_SHELL_PATH`，Git 2.47+）。
+/// 找不到 git、版本过旧或返回的路径不可执行时返回 `None`。
+#[cfg(windows)]
+fn git_bash_path() -> Option<PathBuf> {
+    let out = std::process::Command::new("git")
+        .args(["var", "GIT_SHELL_PATH"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .hide_console()
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    is_executable(&path).then_some(path)
 }
 
 /// 按候选目录顺序查找可执行的 bash。
@@ -305,6 +334,7 @@ pub async fn execute_bash_with_env(
             timed_out: false,
             truncated: false,
             full_output_path: None,
+            full_output_error: None,
             structured: None,
         };
     }
@@ -330,6 +360,7 @@ pub async fn execute_bash_with_env(
         timed_out: false,
         truncated: false,
         full_output_path: None,
+        full_output_error: None,
         structured: None,
     };
 
@@ -493,7 +524,7 @@ pub async fn execute_bash_with_env(
 
     let exit_code = status.and_then(|s| s.code());
 
-    let (mut output_text, full_output_path) = build_bash_output(&collector);
+    let (mut output_text, full_output_path, full_output_error) = build_bash_output(&collector);
     let truncated = full_output_path.is_some();
     let wall_time_seconds = (started_at.elapsed().as_secs_f64() * 10.0).round() / 10.0;
 
@@ -543,6 +574,7 @@ pub async fn execute_bash_with_env(
         timed_out,
         truncated,
         full_output_path,
+        full_output_error,
         structured,
     }
 }
@@ -610,6 +642,8 @@ pub(crate) struct BashOutputCollector {
     /// 输出超限后开始写入完整内容的输出文件；未超限为 None。
     /// 句柄与路径分开存：写入完成后句柄可以丢，文件要留着给模型 `read`（见 `utils::output_files`）。
     pub(crate) full_output: Option<(File, PathBuf)>,
+    /// 完整输出文件创建失败的原因；没尝试或已成功时为 None。
+    pub(crate) full_output_error: Option<String>,
 }
 
 impl Clone for BashOutputCollector {
@@ -622,6 +656,7 @@ impl Clone for BashOutputCollector {
             has_open_line: self.has_open_line,
             current_line_bytes: self.current_line_bytes,
             full_output: None,
+            full_output_error: self.full_output_error.clone(),
         }
     }
 }
@@ -636,6 +671,7 @@ impl BashOutputCollector {
             has_open_line: false,
             current_line_bytes: 0,
             full_output: None,
+            full_output_error: None,
         }
     }
 
@@ -675,9 +711,14 @@ impl BashOutputCollector {
         let total_lines = self.completed_lines + if self.has_open_line { 1 } else { 0 };
         let over_limit = self.total_bytes > DEFAULT_MAX_BYTES || total_lines > DEFAULT_MAX_LINES;
         if over_limit && self.full_output.is_none() {
-            if let Ok((mut file, path)) = output_files::create_output_file_stream("bash", ".log") {
-                _ = std::io::Write::write_all(&mut file, self.tail.as_bytes());
-                self.full_output = Some((file, path));
+            match output_files::create_output_file_stream("bash", ".log") {
+                Ok((mut file, path)) => {
+                    _ = std::io::Write::write_all(&mut file, self.tail.as_bytes());
+                    self.full_output = Some((file, path));
+                }
+                // 存不下完整输出（/tmp 满、配额、无权限）时记下原因：调用方要把原因
+                // 报给模型与界面，不能静默地只给截断输出（pi 1.6.1 #10585）。
+                Err(e) => self.full_output_error = Some(e.to_string()),
             }
         } else if let Some((f, _)) = self.full_output.as_mut() {
             _ = std::io::Write::write_all(f, text.as_bytes());
@@ -720,8 +761,8 @@ impl BashOutputCollector {
     }
 }
 
-/// 根据收集器状态生成展示文本，返回（带截断提示的输出, 完整输出的临时文件路径）。
-fn build_bash_output(collector: &BashOutputCollector) -> (String, Option<String>) {
+/// 根据收集器状态生成展示文本，返回（带截断提示的输出, 完整输出的临时文件路径, 存档失败原因）。
+fn build_bash_output(collector: &BashOutputCollector) -> (String, Option<String>, Option<String>) {
     let tail_truncation = truncate::truncate_tail(&collector.tail, (None, None));
     let total_lines = collector.completed_lines + if collector.has_open_line { 1 } else { 0 };
     let truncated = total_lines > DEFAULT_MAX_LINES || collector.total_bytes > DEFAULT_MAX_BYTES;
@@ -779,35 +820,47 @@ fn build_bash_output(collector: &BashOutputCollector) -> (String, Option<String>
             .saturating_sub(truncation.output_lines)
             + 1;
         let end_line = truncation.total_lines;
-        if let Some(path) = &full_output_path {
-            if truncation.last_line_partial {
-                let last_line_size = truncate::format_size(collector.current_line_bytes);
-                output_text.push_str(&format!(
-                    "\n\n[Showing last {} of line {} (line is {}). Full output: {}]",
-                    truncate::format_size(truncation.output_bytes),
-                    end_line,
-                    last_line_size,
-                    path
-                ));
-            } else if truncation.truncated_by == TruncatedBy::Lines {
-                output_text.push_str(&format!(
-                    "\n\n[Showing lines {}-{} of {}. Full output: {}]",
-                    start_line, end_line, truncation.total_lines, path
-                ));
-            } else {
-                output_text.push_str(&format!(
-                    "\n\n[Showing lines {}-{} of {} ({} limit). Full output: {}]",
-                    start_line,
-                    end_line,
-                    truncation.total_lines,
-                    truncate::format_size(DEFAULT_MAX_BYTES),
-                    path
-                ));
-            }
+
+        // 存档去向：有临时文件就报路径；存不下来就报原因，
+        // 不能什么都不说，否则模型与用户都不知道输出被截过。
+        let full_output_note = match (&full_output_path, &collector.full_output_error) {
+            (Some(path), _) => format!(" Full output: {path}"),
+            (None, Some(err)) => format!(" Full output could not be saved: {err}"),
+            (None, None) => " Full output was not saved.".to_string(),
+        };
+
+        // 尾巴落在某一行中间（如超长行后跟一个空行）时按行内片段报，否则行号会算成 `3-2` 这种倒挂区间
+        if truncation.last_line_partial {
+            let last_line_size = truncate::format_size(collector.current_line_bytes);
+            output_text.push_str(&format!(
+                "\n\n[Showing last {} of line {} (line is {}).{}]",
+                truncate::format_size(truncation.output_bytes),
+                end_line,
+                last_line_size,
+                full_output_note
+            ));
+        } else if truncation.truncated_by == TruncatedBy::Lines {
+            output_text.push_str(&format!(
+                "\n\n[Showing lines {}-{} of {}.{}]",
+                start_line, end_line, truncation.total_lines, full_output_note
+            ));
+        } else {
+            output_text.push_str(&format!(
+                "\n\n[Showing lines {}-{} of {} ({} limit).{}]",
+                start_line,
+                end_line,
+                truncation.total_lines,
+                truncate::format_size(DEFAULT_MAX_BYTES),
+                full_output_note
+            ));
         }
     }
 
-    (output_text, full_output_path)
+    (
+        output_text,
+        full_output_path,
+        collector.full_output_error.clone(),
+    )
 }
 
 #[cfg(test)]

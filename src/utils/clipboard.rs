@@ -296,6 +296,7 @@ fn copy_to_wayland_clipboard(text: &str) -> Result<()> {
     // 必须自成进程组：否则 Ctrl+Z 把 prux 挂起时它也被 SIGTSTP，剪贴板数据源停摆，之后在任何地方粘贴都会卡住。
     use std::{os::unix::process::CommandExt, process::Stdio};
     std::process::Command::new("wl-copy")
+        .args(["--type", "text/plain"])
         .arg(text)
         .hide_console()
         .stdin(Stdio::null())

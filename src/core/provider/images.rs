@@ -10,7 +10,7 @@ use super::{
     convert::{sanitize_surrogates, truncate_for_error},
     provider_extra_headers,
     retry::{DEFAULT_MAX_RETRIES, send_with_retry},
-    usage::compute_cost,
+    usage::{apply_image_output_rate, apply_reported_cost, compute_cost},
 };
 use crate::{
     error::{Error, Result},
@@ -162,22 +162,62 @@ fn build_body(model: &ModelConfig, input: &[ImageContent]) -> String {
 }
 
 /// 解析响应体：`usage` 计费 + 首个 choice 的文本与 `data:` 图片。
+///
+/// provider 报错 / 没有 choices / 没走到正常结束都作为失败结果返回（`stop_reason: "error"`），
+/// 不再一律报成功（pi 1.7.0）。
 fn parse_response(model: &ModelConfig, payload: &Value) -> AssistantImages {
     let mut output = Vec::new();
     let mut usage = None;
 
     if let Some(raw_usage) = payload.get("usage") {
-        let mut parsed = parse_usage(raw_usage);
+        let (mut parsed, image_tokens) = parse_usage(raw_usage);
         compute_cost(&mut parsed, model.cost.as_ref());
+        apply_image_output_rate(&mut parsed, model.cost.as_ref(), image_tokens);
+        // OpenRouter 会直接上报本次实付金额，有就采信（与 chat 侧同口径）。
+        apply_reported_cost(&mut parsed, Some(raw_usage));
         usage = Some(parsed);
     }
 
-    if let Some(message) = payload
+    let failure = |message: String| AssistantImages {
+        api: model.api.clone(),
+        provider: model.provider.clone(),
+        model: model.model_id.clone(),
+        output: Vec::new(),
+        response_id: payload
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        usage: usage.clone(),
+        stop_reason: "error".to_string(),
+        error_message: Some(message),
+        timestamp: now_ms(),
+    };
+
+    if let Some(err) = payload.get("error") {
+        let message = err
+            .get("message")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| err.to_string());
+        return failure(format!("image generation failed: {message}"));
+    }
+
+    let Some(choice) = payload
         .get("choices")
         .and_then(|v| v.as_array())
         .and_then(|a| a.first())
-        .and_then(|c| c.get("message"))
+    else {
+        return failure("image generation returned no choices".to_string());
+    };
+
+    // 没给 finish_reason 时按正常结束处理；给了但不是 stop 就当作失败。
+    if let Some(reason) = choice.get("finish_reason").and_then(|v| v.as_str())
+        && !matches!(reason, "stop")
     {
+        return failure(format!("image generation failed: finish_reason={reason}"));
+    }
+
+    if let Some(message) = choice.get("message") {
         if let Some(text) = message.get("content").and_then(|v| v.as_str())
             && !text.is_empty()
         {
@@ -230,12 +270,13 @@ fn parse_data_url(url: &str) -> Option<(&str, &str)> {
     Some((mime_type, data))
 }
 
-/// 从响应 `usage` 解析 token 用量：
+/// 从响应 `usage` 解析 token 用量，返回（用量, 图片输出 token 数）。
 /// `prompt_tokens_details.cache_write_tokens` 属于缓存写入，需从 `cached_tokens` 里扣除；
 /// 费用由调用方经 [`compute_cost`] 按目录单价计算。
-fn parse_usage(raw: &Value) -> Usage {
+fn parse_usage(raw: &Value) -> (Usage, u32) {
     let num = |v: Option<&Value>| v.and_then(|v| v.as_u64()).unwrap_or(0) as u32;
     let details = raw.get("prompt_tokens_details");
+    let completion_details = raw.get("completion_tokens_details");
 
     let prompt = num(raw.get("prompt_tokens"));
     let reported_cached = num(details.and_then(|d| d.get("cached_tokens")));
@@ -247,17 +288,21 @@ fn parse_usage(raw: &Value) -> Usage {
     };
     let input = prompt.saturating_sub(cache_read + cache_write);
     let output = num(raw.get("completion_tokens"));
+    // 推理 token 与图片输出 token 都是 `output` 的子集，以前两样都直接丢了。
+    let reasoning = completion_details.and_then(|d| d.get("reasoning_tokens"));
+    let image_tokens = num(completion_details.and_then(|d| d.get("image_tokens")));
 
-    Usage {
+    let usage = Usage {
         input,
         output,
         cache_read,
         cache_write,
         cache_write_1h: None,
-        reasoning: None,
+        reasoning: reasoning.map(|v| num(Some(v))).filter(|n| *n > 0),
         total_tokens: input + output + cache_read + cache_write,
         cost: Default::default(),
-    }
+    };
+    (usage, image_tokens)
 }
 
 #[cfg(test)]
@@ -412,7 +457,7 @@ mod tests {
         run_net_test(|| {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(async {
-                let (base, handle) = mock_json_server(200, r#"{"choices":[]}"#).await;
+                let (base, handle) = mock_json_server(200, r#"{"choices":[{"message":{}}]}"#).await;
                 let model = image_model(&base, "black-forest-labs/flux.2-flex");
                 let result = super::super::generate_images(
                     &model,
@@ -544,7 +589,8 @@ mod tests {
             "prompt_tokens": 10,
             "completion_tokens": 4,
             "prompt_tokens_details": { "cached_tokens": 6 }
-        }));
+        }))
+        .0;
         assert_eq!(
             (u.input, u.cache_read, u.cache_write, u.output),
             (4, 6, 0, 4)
@@ -554,7 +600,8 @@ mod tests {
             "prompt_tokens": 10,
             "completion_tokens": 4,
             "prompt_tokens_details": { "cached_tokens": 6, "cache_write_tokens": 6 }
-        }));
+        }))
+        .0;
         assert_eq!(
             (u.input, u.cache_read, u.cache_write, u.output),
             (4, 0, 6, 4)

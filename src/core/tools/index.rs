@@ -462,6 +462,7 @@ fn shell_output_schema() -> Value {
             "output": { "type": "string", "description": "Combined stdout and stderr, up to 1 MiB. Longer output keeps its first and last 512 KiB around an omission marker." },
             "truncated": { "type": "boolean", "description": "Whether `output` omits part of the command output" },
             "full_output_path": { "type": "string", "description": "Temp file with the full output, when truncated" },
+            "full_output_error": { "type": "string", "description": "Why the full output could not be saved to a temp file, when it was truncated without one" },
             "exit_code": { "type": "number" },
             "wall_time_seconds": { "type": "number" }
         },

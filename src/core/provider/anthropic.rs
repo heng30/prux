@@ -708,11 +708,11 @@ fn convert_anthropic_tools(
                 "properties": parameters.get("properties").cloned().unwrap_or(json!({})),
                 "required": parameters.get("required").cloned().unwrap_or(json!([])),
             });
-            for key in ["$defs", "definitions"] {
-                if let Some(defs) = parameters.get(key)
+            for key in ["$defs", "definitions", "$schema", "additionalProperties"] {
+                if let Some(value) = parameters.get(key)
                     && let Some(obj) = input_schema.as_object_mut()
                 {
-                    obj.insert(key.to_string(), defs.clone());
+                    obj.insert(key.to_string(), value.clone());
                 }
             }
             json!({

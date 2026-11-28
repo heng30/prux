@@ -19,6 +19,7 @@ use super::{
     convert::truncate_for_error,
     provider_extra_headers,
     retry::{DEFAULT_MAX_RETRIES, send_with_retry_ex},
+    usage::apply_reported_cost,
 };
 use crate::{
     error::{Error, Result},
@@ -113,12 +114,20 @@ pub(crate) async fn classify_openai_decisions(
         Err(err) => return error_result(model, err.to_string()),
     };
 
+    let mut usage = parse_usage(payload.get("usage"), model);
+    if let Some(u) = usage.as_mut() {
+        apply_reported_cost(u, payload.get("usage"));
+    }
     let mut result = ClassifierResult {
         api: model.api.clone(),
         provider: model.provider.clone(),
         model: model.model_id.clone(),
         answers: BTreeMap::new(),
-        usage: parse_usage(payload.get("usage"), model),
+        usage,
+        response_id: payload
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
         stop_reason: "stop".to_string(),
         error_message: None,
         timestamp: now_ms(),

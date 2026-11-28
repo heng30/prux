@@ -773,23 +773,27 @@ impl MdRenderer<'_> {
         )])];
 
         // Mermaid：渲染为 Unicode 文本流程图（宽度受限，超宽自动回退）。
-        // render_mermaid 在严格宽度预算下超宽时返回 None，此处回退为源码高亮。
+        // render_mermaid_with_note 在严格宽度预算下超宽时返回 None，此处回退为源码高亮，
+        // 并把「需要多少列」作为一行说明留在代码块上方。
         // 注意用 Fixed：盒图依赖行首空格对齐，Wrap 折行会吞掉行首空格导致错位；
         // 输出已由库严格限制在宽度内，无需再次折行。
         // theme.mermaid=false 时跳过渲染，mermaid 代码块按普通代码块原样展示。
-        if self.theme.mermaid
-            && lang == "mermaid"
-            && let Some(fig) = mermaid::render_mermaid(&body, Some(self.width))
-        {
-            let md_color = self.style(MD_CODE_BLOCK);
-            for l in fig.lines() {
-                lines.push(OutLine::Fixed(vec![Span::styled(l.to_string(), md_color)]));
+        if self.theme.mermaid && lang == "mermaid" {
+            let (fig, note) = mermaid::render_mermaid_with_note(&body, Some(self.width));
+            if let Some(fig) = fig {
+                let md_color = self.style(MD_CODE_BLOCK);
+                for l in fig.lines() {
+                    lines.push(OutLine::Fixed(vec![Span::styled(l.to_string(), md_color)]));
+                }
+                lines.push(OutLine::Wrap(vec![Span::styled(
+                    format!("```{}", lang),
+                    self.style(MD_CODE_BLOCK_BORDER),
+                )]));
+                return CodeBlockOutcome::Mermaid(lines);
             }
-            lines.push(OutLine::Wrap(vec![Span::styled(
-                format!("```{}", lang),
-                self.style(MD_CODE_BLOCK_BORDER),
-            )]));
-            return CodeBlockOutcome::Mermaid(lines);
+            if let Some(note) = note {
+                lines.push(OutLine::Wrap(vec![Span::styled(note, border)]));
+            }
         }
 
         // 语法高亮（syntect）：未识别语言回退纯文本；主题色来自 syntax* 变量。

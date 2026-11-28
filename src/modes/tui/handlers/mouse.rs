@@ -1,6 +1,7 @@
 //! 鼠标事件（滚轮 / 拖选 / 滚动条 / 中键复制粘贴）
 
 use crate::{
+    core::agent_session,
     modes::tui::{
         self,
         app::{App, MsgLevel},
@@ -645,13 +646,12 @@ impl App {
         overlay::clear_selection(self);
     }
 
-    /// 复制最后一条助手消息到剪贴板（/copy、Ctrl+X、Ctrl+Shift+C）
+    /// 复制最后一条有正文的助手消息到剪贴板（/copy、Ctrl+X、Ctrl+Shift+C）
     pub(super) fn copy_last_assistant_message(&mut self) {
-        let Some(msg) = self.messages.iter().rev().find(|m| m.role == "assistant") else {
+        let Some(text) = agent_session::last_assistant_text(&self.messages) else {
             self.push_msg("No agent messages to copy yet.".to_string(), MsgLevel::Info);
             return;
         };
-        let text = msg.text();
 
         // 成功提示走状态栏，不进消息流
         if let Err(e) = write_clipboard(&text) {

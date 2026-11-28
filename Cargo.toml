@@ -52,7 +52,6 @@ required-features = ["gui"]
 url = { version = "2.5", default-features = false }
 lru = { version = "0.19", default-features = false }
 http = { version = "1.0", default-features = false }
-nusb = { version = "0.2", default-features = false }
 dirs = { version = "7.0", default-features = false }
 native-dialog = { version = "0.9", optional = true }
 sha2 = { version = "0.11", default-features = false }

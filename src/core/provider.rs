@@ -103,6 +103,57 @@ pub(crate) struct GrammarToolSpec {
     pub input: String,
 }
 
+/// 工具 schema 是否可用于 strict 模式。
+///
+/// OpenAI 对含「没有 `type` 的节点」（`items: {}`、裸 `const`、`Type.Unknown()`）的工具在 strict
+/// 下直接 400，而 strict 本身只对声明了 `constrainedSampling` 的工具才有意义；
+/// 因此这类工具要退回非 strict。只有 `enum` 的节点仍算安全
+pub(crate) fn schema_is_strict_safe(schema: &Value) -> bool {
+    /// 单个 schema 节点及其子节点是否安全。
+    fn node_ok(v: &Value) -> bool {
+        let Value::Object(map) = v else {
+            // `true` / `false` 两种布尔 schema 都合法
+            return v.is_boolean();
+        };
+        if !map.contains_key("type") && !map.contains_key("enum") {
+            return false;
+        }
+        children_ok(map)
+    }
+
+    /// 递归检查子 schema：只沿 schema 关键字下钻，别的键（description/default…）不参与。
+    fn children_ok(map: &serde_json::Map<String, Value>) -> bool {
+        for (key, v) in map {
+            let ok = match key.as_str() {
+                "properties" | "patternProperties" | "$defs" | "definitions" => {
+                    v.as_object().is_some_and(|m| m.values().all(node_ok))
+                }
+                "items"
+                | "additionalProperties"
+                | "not"
+                | "contains"
+                | "propertyNames"
+                | "if"
+                | "then"
+                | "else" => v.is_boolean() || node_ok(v),
+                "prefixItems" | "anyOf" | "oneOf" | "allOf" => {
+                    v.as_array().is_some_and(|a| a.iter().all(node_ok))
+                }
+                _ => true,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
+    }
+
+    match schema {
+        Value::Object(map) => children_ok(map),
+        _ => true,
+    }
+}
+
 /// 读取工具参数 schema 里的语法约束；未声明时返回 `None`。
 ///
 /// `syntax`/`definition` 与 `input` 缺失其一（语法变体都不给、或不是 object schema /

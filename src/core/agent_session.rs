@@ -610,6 +610,19 @@ fn note_warning_once(key: &str) -> bool {
         .insert(key.to_string())
 }
 
+/// 最后一条有正文的 assistant 消息文本。
+///
+/// `/copy` 与 RPC `get_last_assistant_text` 共用：工具调用中途按 Esc 或 provider 报错时，
+/// 最后一条 assistant 消息只有工具块，直接取会得到空文本
+pub fn last_assistant_text(messages: &[AgentMessage]) -> Option<String> {
+    messages
+        .iter()
+        .rev()
+        .filter(|m| m.role == "assistant")
+        .map(|m| m.text())
+        .find(|t| !t.trim().is_empty())
+}
+
 /// 工具名集合是否相同（忽略顺序）。None 视为空集。
 fn same_tool_names(recorded: Option<&[String]>, current: &[String]) -> bool {
     let mut recorded: Vec<&str> = recorded
@@ -2476,6 +2489,18 @@ impl Agent {
             "websocket error",
             "subscription_sharing_usage_unavailable",
             "subscription_sharing_user_unavailable",
+            "stream_disconnected_before_completion",
+            // 网关转发的中途失败
+            "the provider is temporarily unavailable",
+            "ended the response before it was complete",
+            "the connection to the provider was reset",
+            "reported a failure while generating the response",
+            // 上游限流文案
+            "request rate increased too quickly",
+            // Node 风格 socket 错误码
+            "econnreset",
+            "epipe",
+            "etimedout",
             "socket connection was closed",
             // 网关转发的 Anthropic 流中途被截断
             "cut short after the reply had begun",
@@ -2531,8 +2556,8 @@ impl Agent {
     /// 不能裸子串匹配：`req_011CU503xyz`、`5242880 bytes` 里的数字不是状态码，
     /// 否则一个正常失败会被无谓地退避重试。
     fn contains_http_status_code(m: &str) -> bool {
-        /// 参与判定的瞬时状态码
-        const CODES: [&str; 7] = ["429", "500", "502", "503", "504", "520", "524"];
+        /// 参与判定的瞬时状态码（520/524/525 是 Cloudflare 的网关错误）
+        const CODES: [&str; 8] = ["429", "500", "502", "503", "504", "520", "524", "525"];
 
         let bytes = m.as_bytes();
         (0..bytes.len()).any(|i| {
@@ -3298,12 +3323,16 @@ impl Agent {
         if NON_OVERFLOW.iter().any(|p| m.contains(p)) {
             return false;
         }
+        // `request_too_large` 只认独立错误码：`plugin_request_too_large`
+        // 这类嵌在长标识符里的码与上下文超限无关，曾让它把普通请求错误送进压缩重试
+        if Self::contains_identifier(&m, "request_too_large") {
+            return true;
+        }
         /// 上下文溢出错误特征子串，命中后触发自动压缩并重试。
         const OVERFLOW: &[&str] = &[
             "prompt is too long",
             "prompt too long",
             "prompt exceeds max length",
-            "request_too_large",
             "input is too long for requested model",
             "exceeds the context window",
             "exceeds the maximum context length",
@@ -3333,6 +3362,17 @@ impl Agent {
             "tokens exceeded",
         ];
         OVERFLOW.iter().any(|p| m.contains(p))
+    }
+
+    /// `m` 里是否出现完整的标识符 `token`（前后都不是 ASCII 字母/数字/下划线）。
+    /// 用于只认独立错误码的场景，避免长标识符里的同名字串误命中。
+    fn contains_identifier(m: &str, token: &str) -> bool {
+        let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        m.match_indices(token).any(|(i, _)| {
+            let before = m[..i].chars().next_back();
+            let after = m[i + token.len()..].chars().next();
+            before.is_none_or(|c| !is_ident(c)) && after.is_none_or(|c| !is_ident(c))
+        })
     }
 
     /// `ProviderStatus` 文案形如 `provider returned 400 Bad Request: <body>`；
@@ -3451,7 +3491,8 @@ impl Agent {
     }
 
     /// shell 类工具结果的 details（供 TUI 的截断提示与展开取完整输出）：
-    /// `truncation` 为 `null` 表示未截断；`fullOutputPath` 是完整输出落盘路径，未截断时为 `None`。
+    /// `truncation` 为 `null` 表示未截断；`fullOutputPath` 是完整输出落盘路径，未截断时为 `None`；
+    /// `fullOutputError` 是完整输出存不下来时的原因（如 `/tmp` 满、配额、无权限）。
     fn shell_output_details(out: &BashOutcome) -> Value {
         json!({
             "truncation": if out.truncated {
@@ -3459,11 +3500,13 @@ impl Agent {
                     "truncated": true,
                     "reason": "length",
                     "fullOutputPath": out.full_output_path,
+                    "fullOutputError": out.full_output_error,
                 })
             } else {
                 Value::Null
             },
             "fullOutputPath": out.full_output_path,
+            "fullOutputError": out.full_output_error,
         })
     }
 

@@ -11,7 +11,7 @@
 
 use super::{
     AgentMessage, ContentBlock, Cost, ModelConfig, PartialTranslator, RawStreamEvent, StreamResult,
-    Usage, azure,
+    Usage, azure, completions,
     convert::{
         BRANCH_SUMMARY_PREFIX, BRANCH_SUMMARY_SUFFIX, COMPACTION_SUMMARY_PREFIX,
         COMPACTION_SUMMARY_SUFFIX, collapse_mid_convo_system_messages, convert_system_message,
@@ -520,11 +520,16 @@ pub(crate) fn convert_responses_tools_with_capabilities(
                 });
             }
 
+            // 显式发 `strict`：不发时 Copilot 会把工具当 strict 处理，可选参数被填成
+            // 空字符串或臆造值；只有声明 constrainedSampling 且 schema 安全的工具才 strict
+            let strict = completions::tool_has_constrained_sampling(name)
+                && core::provider::schema_is_strict_safe(parameters);
             json!({
                 "type": "function",
                 "name": name,
                 "description": description,
                 "parameters": parameters,
+                "strict": strict,
             })
         })
         .collect()

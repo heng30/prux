@@ -27,8 +27,18 @@ pub(crate) const LINK_END: char = '\u{E001}';
 /// OSC8 关闭序列。
 const OSC8_END: &str = "\x1b]8;;\x1b\\";
 
+/// OSC8 链接 URL 的长度上限（字符）。
+///
+/// URL 会整个塞进 cell 的 symbol，裸 URL 撞上数 MB 的长行时会把堆吃爆；超过上限的 URL 按纯文本输出
+const MAX_HYPERLINK_URL_CHARS: usize = 8192;
+
 /// `ForcedWidth` 用的宽度 1（一个 cell 占的列数）。
 const ONE: NonZeroU16 = NonZeroU16::MIN;
+
+/// 该 URL 是否可以加链接：空 URL 与超长 URL 都不加。
+fn linkable(url: &str) -> bool {
+    !url.is_empty() && url.chars().count() <= MAX_HYPERLINK_URL_CHARS
+}
 
 /// OSC8 开启序列：`ESC ] 8 ; ; <url> ESC \\`，其后的字符都归属该链接，直到 [`OSC8_END`]。
 fn osc8_start(url: &str) -> String {
@@ -90,6 +100,7 @@ impl LinkPass<'_> {
                 || link.row < area.top()
                 || link.row >= area.bottom()
                 || link.url.is_empty()
+                || !linkable(&link.url)
             {
                 continue;
             }
@@ -120,7 +131,7 @@ impl LinkPass<'_> {
             }
 
             // 不支持超链接：哨兵剥掉即完成（文本原样可见）。
-            let Some(url) = self.url else {
+            let Some(url) = self.url.filter(|u| linkable(u)) else {
                 continue;
             };
 

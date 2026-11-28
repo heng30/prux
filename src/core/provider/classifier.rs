@@ -13,7 +13,7 @@ use super::{
     convert::truncate_for_error,
     copilot_api_base, provider_extra_headers,
     retry::{DEFAULT_MAX_RETRIES, send_with_retry},
-    usage::compute_cost,
+    usage::{apply_reported_cost, compute_cost},
 };
 use crate::{
     error::{Error, Result},
@@ -134,6 +134,9 @@ pub struct ClassifierResult {
     /// token 用量与按目录单价算出的费用；服务未报告 token 数时为 None。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
+    /// 供应方生成的本次调用 id（如 OpenRouter System One 的 generation id）；未报时为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_id: Option<String>,
     /// 停止原因：`stop`（正常）/ `error`（失败）。
     pub stop_reason: String,
     /// 失败描述；正常结束为 None。
@@ -151,6 +154,7 @@ pub(crate) fn error_result(model: &ModelConfig, message: impl Into<String>) -> C
         model: model.model_id.clone(),
         answers: BTreeMap::new(),
         usage: None,
+        response_id: None,
         stop_reason: "error".to_string(),
         error_message: Some(message.into()),
         timestamp: now_ms(),
@@ -245,12 +249,21 @@ pub(crate) async fn classify_typesafe_system_one(
         Err(err) => return error_result(model, err.to_string()),
     };
 
+    let mut usage = parse_usage(payload.get("usage"), model);
+    if let Some(u) = usage.as_mut() {
+        // OpenRouter 会直接上报本次实付金额，有就采信（与 chat 侧同口径）。
+        apply_reported_cost(u, payload.get("usage"));
+    }
     let mut result = ClassifierResult {
         api: model.api.clone(),
         provider: model.provider.clone(),
         model: model.model_id.clone(),
         answers: BTreeMap::new(),
-        usage: parse_usage(payload.get("usage"), model),
+        usage,
+        response_id: payload
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
         stop_reason: "stop".to_string(),
         error_message: None,
         timestamp: now_ms(),
@@ -556,7 +569,11 @@ pub(crate) fn parse_usage(value: Option<&Value>, model: &ModelConfig) -> Option<
         cache_read: 0,
         cache_write: 0,
         cache_write_1h: None,
-        reasoning: None,
+        reasoning: raw
+            .get("reasoning")
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite() && *n > 0.0)
+            .map(|n| n as u32),
         total_tokens: input + output,
         cost: Default::default(),
     };

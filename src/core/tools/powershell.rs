@@ -76,6 +76,7 @@ pub async fn execute_powershell(
         timed_out: false,
         truncated: false,
         full_output_path: None,
+        full_output_error: None,
         structured: None,
     };
 

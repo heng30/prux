@@ -18,11 +18,18 @@ use std::{
     collections::HashMap,
     io::Read,
     process::{Command, Stdio},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 /// 配置值 shell 命令执行超时
 const COMMAND_TIMEOUT_MS: u64 = 10_000;
+
+/// `!command` 型凭据的缓存有效期：过期后重新执行。
+const COMMAND_KEY_TTL: Duration = Duration::from_secs(60);
 
 /// models.json 中某 provider 的配置
 #[derive(Debug, Clone, Default)]
@@ -53,11 +60,31 @@ impl ProviderConfig {
     }
 }
 
-/// 读取 models.json 原始内容（不存在 / 解析失败返回 None，不报错不生成文件）
+/// 读取 models.json 原始内容（不存在返回 None）。
+///
+/// 解析失败时向 stderr 报一次告警（每进程一次）：此前静默返回 None，用户写错字段
+/// （如 `"contextWindow": "32000"`）只会看到 `Model "..." not found`，查不出根因。
 fn read_file() -> Option<Value> {
     let path = agent_dir().join("models.json");
     let text = std::fs::read_to_string(&path).ok()?;
-    serde_json::from_str(&text).ok()
+    match serde_json::from_str(&text) {
+        Ok(value) => Some(value),
+        Err(e) => {
+            if !parse_warning_reported() {
+                eprintln!(
+                    "Warning: could not parse {}: {e} (built-in models are used instead)",
+                    path.display()
+                );
+            }
+            None
+        }
+    }
+}
+
+/// models.json 解析失败的告警是否已经报过（每进程只报一次，避免每次读配置都刷屏）。
+fn parse_warning_reported() -> bool {
+    static REPORTED: AtomicBool = AtomicBool::new(false);
+    REPORTED.swap(true, Ordering::Relaxed)
 }
 
 /// 读取全部 provider 配置。每次调用实时读取：改文件后打开 /model 即生效。
@@ -232,17 +259,42 @@ pub fn config_value_env_var_names(config: &str) -> Vec<String> {
     names
 }
 
-/// 配置值是否构成「已配置」：命令恒为真；环境变量引用需全部可解析；否则为真。
-/// 用于 /model 可用性检查，**不执行 shell 命令**。
+/// 配置值是否构成「已配置」：环境变量引用需全部可解析；否则为真。
+/// 用于 /model 可用性检查。
+///
+/// `!command` 型凭据要真的跑一次：命令写错或失败时以前恒算「已配置」，
+/// `/login` 显示已配、请求却报 `No API key found`。
+/// 结果按原值缓存 [`COMMAND_KEY_TTL`]：成功的不必每次 `/model` 都 fork，
+/// 失败的也能在用户补齐凭据后自行恢复。
 pub fn config_value_configured(config: &str) -> bool {
     if config.starts_with('!') {
-        return true;
+        return cached_command_key(config).is_some();
     }
 
     parse_template(config).iter().all(|part| match part {
         TemplatePart::Literal(_) => true,
         TemplatePart::Env(name) => std::env::var(name).is_ok(),
     })
+}
+
+/// 执行 `!command` 凭据并缓存结果（`None` 表示命令失败或输出为空）。
+fn cached_command_key(config: &str) -> Option<String> {
+    /// 原始配置值 → （解析结果, 取用时刻）。
+    static CACHE: OnceLock<Mutex<HashMap<String, (Option<String>, Instant)>>> = OnceLock::new();
+
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some((value, at)) = guard.get(config)
+        && at.elapsed() < COMMAND_KEY_TTL
+    {
+        return value.clone();
+    }
+
+    let resolved = resolve_config_value(config).filter(|v| !v.trim().is_empty());
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(config.to_string(), (resolved.clone(), Instant::now()));
+    }
+    resolved
 }
 
 /// 执行 shell 命令并取 stdout（trim；失败 / 非零退出 / 超时返回 None）。
@@ -391,7 +443,7 @@ mod tests {
     #[test]
     fn resolve_config_value_env_and_literal() {
         let _ek = crate::test_support::env_key_lock();
-        // PRUX_TEST_KEY 是进程级环境变量，与 config_value_configured_without_executing
+        // PRUX_TEST_KEY 是进程级环境变量，与 config_value_configured_resolves_commands
         // 并行 set/remove 同名变量会互踩：持锁串行。
         let _ad = crate::test_support::AgentDirGuard::temp();
         unsafe {
@@ -444,12 +496,13 @@ mod tests {
     }
 
     #[test]
-    fn config_value_configured_without_executing() {
+    fn config_value_configured_resolves_commands() {
         let _ek = crate::test_support::env_key_lock();
         // 与 resolve_config_value_env_and_literal 共用 PRUX_TEST_KEY：持锁串行。
         let _ad = crate::test_support::AgentDirGuard::temp();
-        // 命令恒为已配置（不执行）
-        assert!(config_value_configured("!op read oops"));
+        // 命令型凭据要真的解析出值才算已配置（失败的命令以前恒算已配置）
+        assert!(config_value_configured("!echo sk-from-command"));
+        assert!(!config_value_configured("!exit 7"));
         // 字面量恒为已配置
         assert!(config_value_configured("sk-literal"));
         // 环境变量引用需可解析

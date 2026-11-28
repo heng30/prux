@@ -218,6 +218,7 @@ mod tests {
                         ClassifierAnswer::Bool { probability: 1.0 },
                     )]),
                     usage: None,
+                    response_id: None,
                     stop_reason: "stop".to_string(),
                     error_message: None,
                     timestamp: 0,

@@ -63,11 +63,17 @@ impl App {
             .iter()
             .map(|id| {
                 let stored = auth::has_auth(id);
-                let env_var = if declared.get(*id).is_some_and(|c| c.api_key.is_some()) {
+                let declared_key = declared.get(*id).and_then(|c| c.api_key.as_deref());
+                let env_var = if declared_key.is_some() {
                     None
                 } else {
                     auth::env_key_source(id)
                 };
+                // models.json 里写的是 `!command` 而它取不出值时，要点明「已声明但没解析出来」，
+                // 否则用户看到已配置、请求却报 No API key found。
+                let unresolved_command = declared_key
+                    .filter(|raw| raw.starts_with('!'))
+                    .is_some_and(|raw| !model_config::config_value_configured(raw));
 
                 // 认证来源三态；stored 与 env 并存时都显示（如 /login 存过 key 又设了环境变量）
                 let desc = if let Some(var) = env_var {
@@ -81,6 +87,8 @@ impl App {
                 } else if *id == "anthropic" && auth::anthropic_federation().is_some() {
                     // federation 环境变量已配但本版本不交换 token：明确标出，否则用户会当成完全没配
                     "• not configured · federation env (unsupported)".to_string()
+                } else if unresolved_command {
+                    "• not configured · stored key did not resolve".to_string()
                 } else {
                     "• not configured".to_string()
                 };

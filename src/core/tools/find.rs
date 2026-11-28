@@ -73,8 +73,8 @@ pub async fn execute_find_with_ops(
     let mut effective_pattern = pattern.to_string();
     if pattern.contains('/') {
         args.push("--full-path".into());
-        if !pattern.starts_with('/') && !pattern.starts_with("**/") && pattern != "**" {
-            effective_pattern = format!("**/{}", pattern);
+        if !pattern.starts_with('/') && pattern != "**" {
+            effective_pattern = format!("{}/{}", search.trim_end_matches('/'), pattern);
         }
     }
     args.push("--".into());

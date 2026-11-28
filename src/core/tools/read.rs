@@ -378,9 +378,14 @@ fn read_image_result_inner(mime: &str, bytes: &[u8], opts: &ReadImageOptions) ->
     }
 
     if !opts.model_supports_images {
-        return ToolResult::text(format!(
-            "{text}\n[Image content omitted: image attachments are not supported by this model.]"
+        // 原因只放 details：正文是会被回放的会话文本，写「当前模型不支持图片」后，切到视觉模型时仍会把陈旧提示送回去
+        let mut result = ToolResult::text(format!(
+            "{text}\n[Image content omitted: no image was attached.]"
         ));
+        result.details = Some(serde_json::json!({
+            "imageOmitted": "model_does_not_support_images"
+        }));
+        return result;
     }
 
     // 兜底：规范化后仍超限（例如 auto_resize 关闭且原图过大）→ 不发送图片
@@ -675,10 +680,8 @@ mod tests {
             ))
             .unwrap();
         assert!(r.attachments.is_empty());
-        assert!(
-            r.text
-                .contains("image attachments are not supported by this model")
-        );
+        assert!(r.text.contains("no image was attached"));
+        assert!(r.text.contains("not supported by this model") == false);
     }
 
     #[test]

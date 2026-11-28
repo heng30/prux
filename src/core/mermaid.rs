@@ -19,7 +19,7 @@
 //!
 //! 无法解析 / 空输入 / 不支持的图类型同样返回 `None`。
 
-use crate::mermaid_text::{RenderOptions, render_with_options};
+use crate::mermaid_text::{self, RenderOptions, render_with_options};
 
 /// 渲染 mermaid 源码为 Unicode 文本图，并限制最大行宽。
 ///
@@ -29,10 +29,17 @@ use crate::mermaid_text::{RenderOptions, render_with_options};
 /// 返回渲染文本；超宽（严格预算下仍无法压缩）或解析失败/为空时返回 `None`，
 /// 调用方应回退为源码展示。
 pub fn render_mermaid(src: &str, width: Option<usize>) -> Option<String> {
-    // 高度优先：先尝试最紧凑档位。库的压缩管线只按宽度选档，窄而深的图会在
-    // 默认层距（6 格）下"宽度刚好满足"就停，导致高度很高；显式 gaps_override
-    // 直接以最小间距渲染。紧凑档位能通过宽度硬预算时，其行数必然不高于任何
-    // 非紧凑档位（层距最小且不折行），高度只降不升。
+    render_mermaid_with_note(src, width).0
+}
+
+/// 同 [`render_mermaid`]，但把「超宽」转成一句可展示的说明。
+///
+/// 返回（图, 说明）：图能渲染时说明为 `None`；因超宽回退时说明给出所需列数与可用列数，
+/// 避免用户看到源码却不知道是宽度不够
+pub fn render_mermaid_with_note(
+    src: &str,
+    width: Option<usize>,
+) -> (Option<String>, Option<String>) {
     let tight = RenderOptions {
         max_width: width,
         max_width_strict: true,
@@ -40,16 +47,24 @@ pub fn render_mermaid(src: &str, width: Option<usize>) -> Option<String> {
         ..Default::default()
     };
     if let Ok(out) = render_with_options(src, &tight) {
-        return Some(out);
+        return (Some(out), None);
     }
 
-    // 紧凑档位超宽（含需要标签折行的情况）：退回库的常规管线（逐档压缩 + 折行）。
     let opts = RenderOptions {
         max_width: width,
         max_width_strict: true,
         ..Default::default()
     };
-    render_with_options(src, &opts).ok()
+    match render_with_options(src, &opts) {
+        Ok(out) => (Some(out), None),
+        Err(mermaid_text::Error::TooWide { requested, actual }) => (
+            None,
+            Some(format!(
+                "Mermaid diagram needs {actual} columns, but only {requested} are available; showing the source."
+            )),
+        ),
+        Err(_) => (None, None),
+    }
 }
 
 #[cfg(test)]

@@ -596,7 +596,7 @@ pub(crate) fn convert_tools_with_capabilities(
 }
 
 /// 工具是否声明了 constrainedSampling。内置工具查 ToolDef，扩展工具查 ExtensionTool。
-fn tool_has_constrained_sampling(name: &str) -> bool {
+pub(crate) fn tool_has_constrained_sampling(name: &str) -> bool {
     if let Some(def) = tool_defs(std::slice::from_ref(&name.to_string())).first()
         && def.constrained_sampling
     {
@@ -641,7 +641,9 @@ fn convert_tools_inner(
             let mut params = parameters.clone();
             // 逐工具 strict（仅声明 constrainedSampling 的工具在模型支持时 strict 化；
             // 其余保留原始 schema）。strict_supported 对应 provider 的 supportsStrictMode。
-            let this_strict = strict_supported && tool_has_constrained_sampling(name);
+            let this_strict = strict_supported
+                && tool_has_constrained_sampling(name)
+                && core::provider::schema_is_strict_safe(parameters);
             if this_strict && params.is_object() {
                 if !params.get("additionalProperties").is_some() {
                     params["additionalProperties"] = json!(false);

@@ -15,7 +15,7 @@ use super::{host::RpcHost, protocol};
 use crate::{
     APP_NAME,
     core::{
-        agent_session::Agent,
+        agent_session::{self, Agent},
         auth::flush_oauth_refreshes,
         compaction::{CompactionReason, estimate_context_tokens},
         extensions::{
@@ -1014,14 +1014,9 @@ fn cmd_get_tree(agent: &Agent, command: &Value) -> Option<Value> {
     }
 }
 
-/// `get_last_assistant_text`：最后一条 assistant 消息的正文；没有时为 `null`。
+/// `get_last_assistant_text`：最后一条有正文的 assistant 消息文本；没有时为 `null`。
 fn cmd_get_last_assistant_text(agent: &Agent, command: &Value) -> Option<Value> {
-    let text = agent
-        .messages
-        .iter()
-        .rev()
-        .find(|m| m.role == "assistant")
-        .map(|m| m.text());
+    let text = agent_session::last_assistant_text(&agent.messages);
     Some(protocol::success(
         command_id(command),
         "get_last_assistant_text",
@@ -1148,6 +1143,7 @@ fn spawn_bash(agent: &Agent, command: &Value, id: Option<Value>) {
                 "cancelled": outcome.cancelled,
                 "truncated": outcome.truncated,
                 "fullOutputPath": outcome.full_output_path,
+                "fullOutputError": outcome.full_output_error,
             })),
         ));
     });

@@ -39,20 +39,7 @@ pub fn compute_cost(usage: &mut Usage, cost_cfg: Option<&Value>) {
     };
 
     let input_tokens = usage.input + usage.cache_read + usage.cache_write;
-    let mut rates = cost;
-    let mut matched_threshold: f64 = -1.0;
-    if let Some(tiers) = cost.get("tiers").and_then(|v| v.as_array()) {
-        for tier in tiers {
-            let above = tier
-                .get("inputTokensAbove")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(-1.0);
-            if input_tokens as f64 > above && above > matched_threshold {
-                rates = tier;
-                matched_threshold = above;
-            }
-        }
-    }
+    let rates = select_rates(cost, input_tokens);
 
     let i_price = cost_rate(rates, "input");
     let o_price = cost_rate(rates, "output");
@@ -129,6 +116,52 @@ pub fn apply_service_tier_cost(usage: &mut Usage, model_id: &str, service_tier: 
 /// 从 cost 对象取指定费率字段；字段缺失或不是数值时按 0.0 计。
 fn cost_rate(cost: &Value, key: &str) -> f64 {
     cost.get(key).and_then(|v| v.as_f64()).unwrap_or(0.0)
+}
+
+/// 按输入 token 总数选中的费率档（无 `tiers` 或都不命中时为根对象）。
+fn select_rates<'a>(cost: &'a Value, input_tokens: u32) -> &'a Value {
+    let mut rates = cost;
+    let mut matched_threshold: f64 = -1.0;
+    if let Some(tiers) = cost.get("tiers").and_then(|v| v.as_array()) {
+        for tier in tiers {
+            let above = tier
+                .get("inputTokensAbove")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(-1.0);
+            if input_tokens as f64 > above && above > matched_threshold {
+                rates = tier;
+                matched_threshold = above;
+            }
+        }
+    }
+    rates
+}
+
+/// 把图片输出 token 按目录 `cost.imageOutput` 单价重新计价。
+///
+/// 图片模型的 `output` 里混着文本 token 与图片 token，此前全部按 `cost.output`
+/// （文本价）算；有 `imageOutput` 单价时把图片那部分的差额补回来。供应商上报了
+/// 总金额（`total_from_provider`）时不改 `total`，只保留分项供展示。
+pub fn apply_image_output_rate(usage: &mut Usage, cost_cfg: Option<&Value>, image_tokens: u32) {
+    let Some(cost) = cost_cfg else {
+        return;
+    };
+    let image_tokens = image_tokens.min(usage.output);
+    if image_tokens == 0 {
+        return;
+    }
+    let input_tokens = usage.input + usage.cache_read + usage.cache_write;
+    let rates = select_rates(cost, input_tokens);
+    let text_price = cost_rate(rates, "output");
+    let image_price = cost_rate(rates, "imageOutput");
+    if image_price <= 0.0 || image_price == text_price {
+        return;
+    }
+    let delta = image_tokens as f64 / 1e6 * (image_price - text_price);
+    usage.cost.output += delta;
+    if !usage.cost.total_from_provider {
+        usage.cost.total += delta;
+    }
 }
 
 #[cfg(test)]
