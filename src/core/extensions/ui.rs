@@ -221,9 +221,20 @@ pub fn next_ui_id() -> u64 {
     ID.fetch_add(1, Ordering::Relaxed)
 }
 
-/// 扩展提交 UI 请求（入队；每轮至多处理一个，先到先得）
+/// 扩展提交 UI 请求（入队；每轮至多处理一个，先到先得）。
+///
+/// `RebuildTools` 幂等：队列里已有待处理的重建请求时不再入队。会话切换时
+/// 多个扩展（plan-mode / goal …）会在同一次分发里各请求一次，重复入队会让
+/// 用户看到两条 "extensions updated: tools rebuilt"，而重建一次即可。
 pub fn request_ui(req: ExtensionUiRequest) {
-    queue().lock().unwrap().push_back(req);
+    let mut q = queue().lock().unwrap();
+    if matches!(req, ExtensionUiRequest::RebuildTools)
+        && q.iter()
+            .any(|r| matches!(r, ExtensionUiRequest::RebuildTools))
+    {
+        return;
+    }
+    q.push_back(req);
 }
 
 /// 请求显示停靠面板（幂等）：队列里已有 `ShowDock` 时不重复入队。
@@ -472,6 +483,34 @@ mod tests {
         assert!(matches!(
             take_pending_ui(),
             Some(ExtensionUiRequest::ShowDock)
+        ));
+    }
+
+    /// `RebuildTools` 幂等：会话切换时多个扩展各请求一次，只应入队一条
+    /// （否则聊天区出现两条 "extensions updated: tools rebuilt"）。
+    #[test]
+    fn rebuild_tools_requests_are_deduped() {
+        let _g = crate::test_support::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        while take_pending_ui().is_some() {}
+
+        request_ui(ExtensionUiRequest::RebuildTools);
+        request_ui(ExtensionUiRequest::RebuildTools);
+
+        let mut rebuilds = 0;
+        while let Some(req) = take_pending_ui() {
+            if matches!(req, ExtensionUiRequest::RebuildTools) {
+                rebuilds += 1;
+            }
+        }
+        assert_eq!(rebuilds, 1, "重复的重建请求合并为一条");
+
+        // 上一条被取走后，新的重建请求可以再次入队
+        request_ui(ExtensionUiRequest::RebuildTools);
+        assert!(matches!(
+            take_pending_ui(),
+            Some(ExtensionUiRequest::RebuildTools)
         ));
     }
 

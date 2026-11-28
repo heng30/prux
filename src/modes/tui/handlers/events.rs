@@ -268,11 +268,17 @@ impl App {
 
     /// 新会话首次落盘：补上文件路径（`/new` 时还没有文件，写首条消息后才建）。
     ///
-    /// 也要重发一次会话切换：路径为空时扩展拿不到会话键，子代理扩展会退化到
-    /// `default` 桶（所有无键会话共用一份），该会话的定时任务之后 `/resume` 回来就读不到。
+    /// 仅当路径确实变了才重发一次会话切换：路径为空时扩展拿不到会话键，子代理扩展会
+    /// 退化到 `default` 桶（所有无键会话共用一份），该会话的定时任务之后 `/resume`
+    /// 回来就读不到。`/fork` `/clone` `/resume` 的切换回执已带同一路径并分发过，
+    /// 再分发一次会让 plan-mode/goal 各再请求一次工具重建。
     pub fn on_session_file(&mut self, path: String) {
-        self.current_session_path = Some(path.clone());
-        core::extensions::dispatch_session_switched(Some(&path), &self.messages);
+        let changed = self.current_session_path.as_deref() != Some(path.as_str());
+        self.current_session_path = Some(path);
+        if changed {
+            let path = self.current_session_path.clone().unwrap_or_default();
+            core::extensions::dispatch_session_switched(Some(&path), &self.messages);
+        }
         self.invalidate_render();
     }
 
