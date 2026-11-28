@@ -297,6 +297,10 @@ Claude 声明 5 分钟与 1 小时缓存生命周期以支持保温；openai-com
 
 **建议**：与 1.18 共用诊断通道，在「会话载入模型」处统一产生。
 
+**本次已修**：`src/core/diagnostics.rs`（`report` / `take_unreported` / `flush_to_stderr`，同 key 只记一次），
+启动回退的两处 `eprintln!`（`startup.rs` 的「模型不可用」与「回退后仍不可用」）改走 `report`；
+会话载入/替换回执（`handlers/events.rs` 的 `on_session_switched`）统一把未上报项送进聊天区。
+
 #### 1.20 ⚠️ 会话替换后发现的问题没有统一出口
 
 **pi 1.6.0 Fixed**（#11264 一族）：`/new`、`/resume`、`/fork` 或 RPC 替换会话时发现的问题
@@ -307,6 +311,12 @@ stderr，同一问题只报一次（SDK 侧 `takeUnreportedDiagnostics()`）。
 没有会话级 diagnostics 集合，也没有「取出未上报项」的接口。
 
 **建议**：先落一个 `Vec<Diagnostic>`（带 key 去重）挂在会话运行时上，1.18/1.19 一并接进来。
+
+**本次已修**：落地的是进程级登记表而不是会话运行时（prux 无 SDK 侧 `takeUnreportedDiagnostics`）；
+生产者：`models.json` 解析失败（`model_config::read_file`）、模型回落（`startup.rs` 两处）、
+`enabledModels` 的 NoMatch / InvalidThinkingLevel / Ambiguous（`startup.rs` 的 scope 诊断）；
+消费者：TUI 启动（`tui::init_app`）与会话切换（`on_session_switched`）进聊天区，RPC 启动
+（`extensions/rpc/server.rs`）写 stderr。
 
 #### 1.21 🔧 `/copy` 与 `get_last_assistant_text` 在工具调用中途拿到空文本
 
@@ -377,7 +387,9 @@ Unix 侧给 SIGTSTP 装 handler（先 `restore_terminal_modes`，`SIGCONT` 后�
 **本次已修**：Unix 侧完成——`SIGTSTP` handler 先 `restore_terminal_modes()` 再按默认动作重抛，
 `SIGCONT` 置 `RESUME_REQUESTED`，主循环心跳分支重新 `enter_terminal_modes()` + 整帧重绘
 （`src/modes/tui.rs`，`setup_terminal` 的终端初始化已抽成可重入的 `enter_terminal_modes`）。
-**Windows 侧仍未做**：`SetConsoleCtrlHandler` 需要平台专属接线，本机无法验证。
+**Windows 侧本次也接了**：`SetConsoleCtrlHandler` 接管 Ctrl+Break / 关闭控制台 / 注销 / 关机，
+只置位 `SHUTDOWN_REQUESTED` 并返回 TRUE（Ctrl+C 不接管，TUI 里它是中断回合的快捷键），
+`Cargo.toml` 补 `Win32_System_Console` feature。本机无 Windows 工具链（交叉编译缺 mingw），未实测。
 
 #### 1.26 ✅ 已满足的会话/CLI 项
 
@@ -391,10 +403,10 @@ Unix 侧给 SIGTSTP 装 handler（先 `restore_terminal_modes`，`SIGCONT` 后�
   不存在 `$$`/`$&` 被当替换模式的问题（对应 `[Unreleased]` 那条）。
 - ⚠️ 同一处仍有缺口：自定义工具输出里的 OSC 8 超链接转义码会原样进 HTML（上游 1.6.0 修的是
   「链接变成不可点的原始转义码」）。
-  **本次已修（剥离一半）**：导出前 `strip_escapes()`（`src/core/export_html/export.rs`）递归用
-  `utils::display::sanitize_output` 清掉 session_data 里所有字符串的转义序列，链接文字保留、
-  原始字节消失。**没做**的是把 OSC 8 转成可点的 `<a>`——导出页的工具输出走 `escapeHtml`，
-  链接需要额外的字段通道，单独排期。
+  **本次已修**：`strip_escapes()`（`src/core/export_html/export.rs`）只剥 OSC 8 以外的转义序列，
+  OSC 8 标记原样带进页面；导出页的 `escapeWithLinks()`（`assets/export-html/template.js`）
+  把纯文本工具输出里的 OSC 8 转成 `<a href target=_blank rel=noopener>`，URL 仍过
+  `sanitizeMarkdownUrl` 白名单。**限制**：语法高亮路径仍只剥标记不拆链接（链接文字保留）。
 
 ### D. TUI / 终端 / 渲染
 
@@ -620,12 +632,16 @@ pi 1.6.1 把 `createMcpResultSchema(outputSchema)` 与 `toMcpModelContent(server
    （`QWEN_TOKEN_PLAN_TEAM_API_KEY`、`QWEN_TOKEN_PLAN_TEAM_CN_API_KEY`、
    `QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY`、`QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY`；上游说旧的共享变量继续
    有效，prux 不保留该回退，只用四个新变量）。
-4. **下线模型清理**：`gpt-5-chat-latest`（openai/azure）、Groq 的 `llama-3.1-8b-instant` /
-   `llama-3.3-70b-versatile` / `qwen/qwen3.6-27b` 仍应剔除；Groq 侧规则是「models.dev 标 deprecated 就跳过」。
+4. **下线模型清理 ✅已核对**：`gpt-5-chat-latest`、Groq 的 `llama-3.1-8b-instant` /
+   `llama-3.3-70b-versatile` 已不在目录里；Groq 当前只剩 `gpt-oss-*` 三条与 `qwen/qwen3.8-27b`，
+   与 pi 1.7.0 的 `groq.json` 逐条一致（`make sync-models-check` 报 0 差异）。
+   目录里余下的 `qwen/qwen3.6-27b` 属于 openrouter 与 vercel-ai-gateway，不是 Groq 条目，保留。
 5. **`compat` 声明**：`supportsDeveloperRole` ✅已在代码侧按 baseUrl 派生（见 1.11），目录不必补声明；
    `requiresNonNullAssistantContent` 已能读但目录里 0 条声明——prux 无 cloudflare provider，**判定不适用**；
-   Google 的 `supportsStrictMode` **仍未接线**（`google.rs` 根本不发 strict，1.10 只覆盖了
-   completions / responses / anthropic 三处）。
+   Google 的 `supportsStrictMode` ✅已接线：目录声明时照用，未声明时按模型版本默认
+   （`gemini-3+` 默认支持），支持时在请求里下发
+   `toolConfig.functionCallingConfig.mode = "VALIDATED"`（`src/core/provider/google.rs` 的
+   `uses_validated_tools`，带单测）。
 6. **不适用**：`cloudflare-*` 默认模型、llama.cpp 端口、`mistral-*` 默认模型、Bedrock
    `compat.supportsReasoningReplay`、Anthropic message threads 的默认放宽、`/llama` 命令——
    prux 无这些 provider/扩展。

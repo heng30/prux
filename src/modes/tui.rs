@@ -151,8 +151,37 @@ fn install_shutdown_signal_handlers() {
     }
 }
 
-/// Windows 无 SIGHUP / SIGTERM：空实现（关窗口即强制结束进程）。
-#[cfg(not(unix))]
+/// Windows 控制台事件处理器：只置位 [`SHUTDOWN_REQUESTED`]。
+///
+/// Ctrl+Break、关闭控制台窗口、注销、关机都会走到这里；返回 `1`（TRUE）表示已处理，
+/// 系统不再立即结束进程，交给主循环正常退出。Ctrl+C（`CTRL_C_EVENT`）不接管——
+/// TUI 里它是「中断当前回合」的快捷键。
+#[cfg(windows)]
+extern "system" fn request_console_shutdown(ctrl_type: u32) -> i32 {
+    use windows::Win32::System::Console::{
+        CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
+    };
+    if matches!(
+        ctrl_type,
+        CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
+    ) {
+        SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
+        return 1;
+    }
+    0
+}
+
+/// Windows 无 SIGHUP / SIGTERM，改用 `SetConsoleCtrlHandler` 接控制台事件。
+#[cfg(windows)]
+fn install_shutdown_signal_handlers() {
+    use windows::Win32::System::Console::SetConsoleCtrlHandler;
+    unsafe {
+        _ = SetConsoleCtrlHandler(Some(request_console_shutdown), true);
+    }
+}
+
+/// 非 Windows 平台在别的分支里安装处理器（Unix 见上），其余平台无需动作。
+#[cfg(not(any(unix, windows)))]
 fn install_shutdown_signal_handlers() {}
 
 /// `run_in_event_loop` 失败原因。
@@ -766,6 +795,12 @@ fn init_app(
                     MsgLevel::Warning,
                 );
             }
+        }
+
+        // 装配期间发现的问题（models.json 解析失败、模型回落、enabledModels 没匹配上）：
+        // 进聊天区而不是 stderr，同一问题只报一次
+        for msg in core::diagnostics::take_unreported() {
+            st.push_msg(msg, MsgLevel::Warning);
         }
 
         st.model_reasoning = agent.model.reasoning;

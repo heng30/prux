@@ -18,6 +18,7 @@ use crate::{
         agent_session::{self, Agent},
         auth::flush_oauth_refreshes,
         compaction::{CompactionReason, estimate_context_tokens},
+        diagnostics,
         extensions::{
             self, ExtensionUiRequest, FormAnswer, FormRequest, FormResponse, OverlayEvent,
             SelectOption, UiNotifyLevel,
@@ -176,6 +177,9 @@ pub(super) async fn run(agent: Agent) -> i32 {
     agent.attach_json_sink(Box::new(|event| protocol::emit(&event)));
     extensions::set_ui_ready(true);
     install_form_host();
+
+    // RPC 没有聊天区：启动装配期间发现的问题直接写 stderr（协议流只走 JSONL）
+    diagnostics::flush_to_stderr();
 
     let mut state = State::new(&agent);
     let (inbox, mut commands) = mpsc::unbounded_channel();

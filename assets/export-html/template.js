@@ -625,6 +625,35 @@
           .replace(/'/g, '&#39;');
       }
 
+      // OSC 8 超链接标记：`ESC ] 8 ; 参数 ; URI ST` 开、`ESC ] 8 ; ; ST` 关（ST = BEL 或 `ESC \`）。
+      const OSC8_PATTERN = /\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)(?:\x1b\\|\x07)/g;
+
+      // 把终端输出里的 OSC 8 超链接转成可点的 `<a>`，其余文字照常转义。
+      // 链接跨行时在行尾自动收口（终端里这种写法极少，不做跨行补全）。
+      function escapeWithLinks(text) {
+        const raw = String(text);
+        let out = '';
+        let last = 0;
+        let open = false;
+        for (const match of raw.matchAll(OSC8_PATTERN)) {
+          out += escapeHtml(raw.slice(last, match.index));
+          last = match.index + match[0].length;
+          if (match[1]) {
+            const href = sanitizeMarkdownUrl(match[1]);
+            if (href) {
+              out += `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">`;
+              open = true;
+            }
+          } else if (open) {
+            out += '</a>';
+            open = false;
+          }
+        }
+        out += escapeHtml(raw.slice(last));
+        if (open) out += '</a>';
+        return out;
+      }
+
       function sanitizeMarkdownUrl(value) {
         const href = String(value || '').trim().replace(/[\x00-\x1f\x7f]/g, '');
         if (!href) return href;
@@ -866,6 +895,8 @@
         const remaining = lines.length - maxLines;
 
         if (lang) {
+          // 语法高亮途径不拆链接：OSC 8 标记先剥掉，只留链接文字
+          text = text.replace(OSC8_PATTERN, '');
           let highlighted;
           try {
             highlighted = hljs.highlight(text, { language: lang }).value;
@@ -896,12 +927,12 @@
           let out = '<div class="tool-output expandable" onclick="if(window.getSelection().toString())return;this.classList.toggle(\'expanded\')">';
           out += '<div class="output-preview">';
           for (const line of displayLines) {
-            out += `<div>${escapeHtml(replaceTabs(line))}</div>`;
+            out += `<div>${escapeWithLinks(replaceTabs(line))}</div>`;
           }
           out += `<div class="expand-hint">... (${remaining} more lines)</div></div>`;
           out += '<div class="output-full">';
           for (const line of lines) {
-            out += `<div>${escapeHtml(replaceTabs(line))}</div>`;
+            out += `<div>${escapeWithLinks(replaceTabs(line))}</div>`;
           }
           out += '</div></div>';
           return out;
@@ -909,7 +940,7 @@
 
         let out = '<div class="tool-output">';
         for (const line of displayLines) {
-          out += `<div>${escapeHtml(replaceTabs(line))}</div>`;
+          out += `<div>${escapeWithLinks(replaceTabs(line))}</div>`;
         }
         out += '</div>';
         return out;

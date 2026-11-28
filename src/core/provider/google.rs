@@ -76,21 +76,32 @@ fn endpoint(model: &ModelConfig) -> String {
     )
 }
 
-/// gemini 3+ 模型要求显式 tool call id。
+/// `id` 里 `gemini-<主版本>` 的主版本号；无版本号或无法解析时为 `None`。
 ///
-/// 按「id 里含 `gemini-<主版本>`」判版本，不要求以 `gemini` 开头：
-/// `vendor-gemini-4-argon` 这类带厂商前缀的 ID 同属 3+ 模型，曾被当成旧 Gemini 而丢失 tool call id。
-fn requires_tool_call_id(model_id: &str) -> bool {
-    if model_id.starts_with("claude-") || model_id.starts_with("gpt-oss-") {
-        return true;
-    }
+/// 不要求以 `gemini` 开头：`vendor-gemini-4-argon` 这类带厂商前缀的 ID 也算。
+fn gemini_major(model_id: &str) -> Option<u32> {
     /// 匹配 `gemini-[live-]<主版本>` 的编译后正则（`-live` 中缀只在旧命名里出现）。
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"gemini-(?:live-)?(\d+)").expect("valid"))
         .captures(&model_id.to_lowercase())
         .and_then(|c| c.get(1))
         .and_then(|m| m.as_str().parse::<u32>().ok())
-        .is_some_and(|major| major >= 3)
+}
+
+/// gemini 3+ 模型要求显式 tool call id。
+fn requires_tool_call_id(model_id: &str) -> bool {
+    if model_id.starts_with("claude-") || model_id.starts_with("gpt-oss-") {
+        return true;
+    }
+    gemini_major(model_id).is_some_and(|major| major >= 3)
+}
+
+/// 是否用 Gemini 的 `VALIDATED` 函数调用模式下发工具（= 严格 schema）。
+///
+/// 目录声明 `compat.supportsStrictMode` 时照办；未声明时按模型版本默认：gemini 3+ 支持，
+/// 更早的模型与无版本号的 ID 不支持。
+fn uses_validated_tools(model: &ModelConfig) -> bool {
+    model.supports_strict_mode || gemini_major(&model.model_id).is_some_and(|major| major >= 3)
 }
 
 /// 模型是否使用 Gemini 的离散 `thinkingLevel` 控制（而非 token 的 `thinkingBudget`）。
@@ -754,6 +765,12 @@ fn build_google_body(
     }
     if !tools.is_empty() {
         body.insert("tools".into(), convert_google_tools(tools));
+        if uses_validated_tools(model) {
+            body.insert(
+                "toolConfig".into(),
+                json!({ "functionCallingConfig": { "mode": "VALIDATED" } }),
+            );
+        }
     }
     let mut generation_config = Map::new();
     if let Some(t) = temperature
@@ -1305,6 +1322,47 @@ mod tests {
             provider_routing: None,
             thinking_budgets: None,
         }
+    }
+
+    #[test]
+    fn validated_tools_follow_model_version_and_compat() {
+        let tools = vec![("t".to_string(), "d".to_string(), json!({"type": "object"}))];
+        let body = |m: &ModelConfig| {
+            let raw = build_google_body(m, Vec::new(), "", &tools, None, None, None).unwrap();
+            serde_json::from_str::<Value>(&raw).unwrap()
+        };
+
+        // gemini 3+ 默认用 VALIDATED 模式（不要求以 gemini 开头）
+        assert_eq!(
+            body(&model("vendor-gemini-4-argon"))["toolConfig"]["functionCallingConfig"]["mode"],
+            json!("VALIDATED")
+        );
+        // 旧版本不声明 strict
+        assert!(body(&model("gemini-2.5-pro")).get("toolConfig").is_none());
+        // compat.supportsStrictMode 可给无版本号的模型显式打开
+        let mut m = model("gemini-custom");
+        m.supports_strict_mode = true;
+        assert_eq!(
+            body(&m)["toolConfig"]["functionCallingConfig"]["mode"],
+            json!("VALIDATED")
+        );
+        // 没有工具时不下发 toolConfig
+        let raw = build_google_body(
+            &model("gemini-4-argon"),
+            Vec::new(),
+            "",
+            &[],
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(
+            serde_json::from_str::<Value>(&raw)
+                .unwrap()
+                .get("toolConfig")
+                .is_none()
+        );
     }
 
     #[test]

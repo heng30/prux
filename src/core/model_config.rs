@@ -12,16 +12,16 @@
 //! - `$ENV_VAR` / `${ENV_VAR}`：环境变量插值；`$$` 转义字面 `$`，`$!` 转义字面 `!`
 //! - 字面量
 
-use crate::{core::settings_manager::agent_dir, utils::process::HideConsole};
+use crate::{
+    core::{diagnostics, settings_manager::agent_dir},
+    utils::process::HideConsole,
+};
 use serde_json::Value;
 use std::{
     collections::HashMap,
     io::Read,
     process::{Command, Stdio},
-    sync::{
-        Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -65,7 +65,7 @@ impl ProviderConfig {
 
 /// 读取 models.json 原始内容（不存在返回 None）。
 ///
-/// 解析失败时向 stderr 报一次告警（每进程一次）：此前静默返回 None，用户写错字段
+/// 解析失败时登记一条诊断（同一路径只报一次）：此前静默返回 None，用户写错字段
 /// （如 `"contextWindow": "32000"`）只会看到 `Model "..." not found`，查不出根因。
 fn read_file() -> Option<Value> {
     let path = agent_dir().join("models.json");
@@ -73,21 +73,16 @@ fn read_file() -> Option<Value> {
     match serde_json::from_str(&text) {
         Ok(value) => Some(value),
         Err(e) => {
-            if !parse_warning_reported() {
-                eprintln!(
-                    "Warning: could not parse {}: {e} (built-in models are used instead)",
+            diagnostics::report(
+                format!("models-json-parse|{}", path.display()),
+                format!(
+                    "could not parse {}: {e} (built-in models are used instead)",
                     path.display()
-                );
-            }
+                ),
+            );
             None
         }
     }
-}
-
-/// models.json 解析失败的告警是否已经报过（每进程只报一次，避免每次读配置都刷屏）。
-fn parse_warning_reported() -> bool {
-    static REPORTED: AtomicBool = AtomicBool::new(false);
-    REPORTED.swap(true, Ordering::Relaxed)
 }
 
 /// 读取全部 provider 配置。每次调用实时读取：改文件后打开 /model 即生效。

@@ -88,20 +88,60 @@ pub fn export_session_extra(
     Ok(out_path.to_string_lossy().to_string())
 }
 
-/// 递归剥夺 JSON 里所有字符串的终端转义序列。
+/// 递归清理 JSON 里字符串的终端转义序列，只保留 OSC 8 超链接标记。
 ///
-/// 工具输出里的 OSC 8 超链接等转义码在导出页会被 `escapeHtml` 原样显示，用户看到的是
-/// 不可点的原始字节；导出前统一用与 TUI 同一套 `sanitize_output` 剥掉。
+/// 颜色、光标控制这类序列在浏览器里毫无意义，与 TUI 同一套 `sanitize_output` 剥掉；
+/// OSC 8 留着交给导出页脚本转成可点的 `<a>`（剥掉就只剩链接文字，无法恢复 URL）。
 fn strip_escapes(value: &mut Value) {
     match value {
         Value::String(s) => {
             if s.contains('\u{1b}') {
-                *s = display::sanitize_output(s);
+                *s = sanitize_keep_links(s);
             }
         }
         Value::Array(items) => items.iter_mut().for_each(strip_escapes),
         Value::Object(map) => map.values_mut().for_each(strip_escapes),
         _ => {}
+    }
+}
+
+/// 剥掉除 OSC 8 以外的所有终端转义序列。
+///
+/// OSC 8 形如 `ESC ] 8 ; 参数 ; URI ST`，结束用 `ESC ] 8 ; ; ST`（ST = BEL 或 `ESC \`）——
+/// 两个标记都原样留下，中间的文字才是链接标签。
+fn sanitize_keep_links(s: &str) -> String {
+    /// OSC 8 起始标记。
+    const OSC8_START: &str = "\u{1b}]8;";
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(pos) = rest.find(OSC8_START) {
+        out.push_str(&display::sanitize_output(&rest[..pos]));
+        rest = &rest[pos..];
+        match osc8_end(rest) {
+            Some(end) => {
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+            }
+            // 没有终止符：剩下的一律按普通转义序列清掉，避免把半个序列带进页面
+            None => {
+                out.push_str(&display::sanitize_output(rest));
+                return out;
+            }
+        }
+    }
+    out.push_str(&display::sanitize_output(rest));
+    out
+}
+
+/// 返回以 `rest`（以 `ESC ] 8 ;` 开头）起始的 OSC 8 序列的字节结束位置（含终止符）。
+///
+/// 终止符为 BEL 或 `ESC \`；两者都找不到时返回 `None`。
+fn osc8_end(rest: &str) -> Option<usize> {
+    let bel = rest.find('\u{7}').map(|i| i + 1);
+    let st = rest.find("\u{1b}\\").map(|i| i + 2);
+    match (bel, st) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
     }
 }
 
@@ -137,16 +177,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strip_escapes_removes_osc8_from_nested_strings() {
+    fn strip_escapes_drops_sgr_but_keeps_osc8_links() {
         let mut data = json!({
             "entries": [{
-                "content": "see \u{1b}]8;;https://example.com\u{1b}\\the docs\u{1b}]8;;\u{1b}\\ here",
+                "content": "see \u{1b}]8;;https://example.com\u{1b}\\the docs\u{1b}]8;;\u{1b}\\ here\u{1b}[31mred\u{1b}[0m",
                 "count": 3,
             }],
             "header": "plain",
         });
         strip_escapes(&mut data);
-        assert_eq!(data["entries"][0]["content"], "see the docs here");
+        assert_eq!(
+            data["entries"][0]["content"],
+            "see \u{1b}]8;;https://example.com\u{1b}\\the docs\u{1b}]8;;\u{1b}\\ herered"
+        );
         assert_eq!(data["entries"][0]["count"], 3);
         assert_eq!(data["header"], "plain");
     }

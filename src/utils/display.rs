@@ -44,6 +44,7 @@ pub fn sanitize_output(s: &str) -> String {
             '\u{1b}' => match chars.peek().copied() {
                 // CSI: ESC [ 参数 终止字节(0x40..=0x7e)
                 Some('[') => {
+                    chars.next(); // 吃掉 `[`：它本身落在终止字节区间，不先吃掉就会被当终止符
                     // CSI 终止字节 0x40..=0x7e
                     for n in chars.by_ref() {
                         if ('\u{40}'..='\u{7e}').contains(&n) {
@@ -445,6 +446,14 @@ mod tests {
         assert_eq!(flatten_line("bell\u{7}here"), "bell here");
         assert_eq!(flatten_line("   \n\t "), "", "全空白压成空串");
         assert_eq!(flatten_line("already one line"), "already one line");
+    }
+
+    /// CSI 序列要整段剥掉：`ESC [` 的 `[` 本身落在终止字节区间，先吃掉才不会留下参数。
+    #[test]
+    fn sanitize_output_strips_whole_csi_sequence() {
+        assert_eq!(sanitize_output("\u{1b}[31mred\u{1b}[0m"), "red");
+        assert_eq!(sanitize_output("a\tb"), "a    b");
+        assert_eq!(sanitize_output("plain"), "plain");
     }
 
     #[test]

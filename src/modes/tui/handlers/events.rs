@@ -135,6 +135,13 @@ impl App {
                     self.system_messages.clear();
                     self.set_status_msg("Resumed session");
                 }
+
+                // 载入会话后发现的问题（模型回落、models.json 解析失败、enabledModels 没匹配上）：
+                // 进聊天区，同类问题只报一次
+                for msg in core::diagnostics::take_unreported() {
+                    self.push_msg(msg, MsgLevel::Warning);
+                }
+
                 self.invalidate_render();
             }
             Err(e) => self.push_msg(format!("failed to open session: {}", e), MsgLevel::Error),

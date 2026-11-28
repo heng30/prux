@@ -20,6 +20,7 @@ use crate::{
             discover_append_system_prompt, discover_system_prompt, load_project_context_files,
         },
         crash_log::install_panic_hook,
+        diagnostics,
         doc_sync::ensure_docs,
         export_html::export_session_extra,
         model_resolver::{find_model, provider_explicitly_configured, resolve_provider_model},
@@ -255,9 +256,9 @@ pub async fn bootstrap() -> Startup {
     let model_entry = match find_model(&provider, &model_id) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!(
-                "Warning: model {}/{} unavailable ({}); using default model",
-                provider, model_id, e
+            diagnostics::report(
+                format!("model-fallback|{provider}/{model_id}"),
+                format!("model {provider}/{model_id} unavailable ({e}); using default model"),
             );
             let (fp, fm) = fallback_model();
             provider = fp;
@@ -454,7 +455,10 @@ pub async fn bootstrap() -> Startup {
             Ok(a) => a,
             Err(e) => {
                 // restoreModelFromSession：模型 API 不支持等错误时，警告并回退默认模型重试，而不是退出
-                eprintln!("Warning: {}; using default model", e);
+                diagnostics::report(
+                    format!("model-restore-fallback|{provider}/{model_id}"),
+                    format!("{e}; using default model"),
+                );
                 let (fp, fm) = fallback_model();
                 let entry = match find_model(&fp, &fm) {
                     Ok(m) => m,
@@ -642,19 +646,29 @@ fn resolve_startup_scope(parsed: &Args, settings: &Settings) -> Vec<ScopedModel>
 
     let resolved = model_scope::resolve_model_scope(&scope_patterns, &available);
     for d in &resolved.diagnostics {
+        // 统一进诊断通道：交互模式进聊天区，其它模式写 stderr（同一 pattern 只报一次）
         match d {
             model_scope::ScopeDiagnostic::NoMatch { pattern } => {
-                eprintln!("Warning: No models match pattern \"{pattern}\"");
+                diagnostics::report(
+                    format!("scope-no-match|{pattern}"),
+                    format!("No models match pattern \"{pattern}\""),
+                );
             }
             model_scope::ScopeDiagnostic::InvalidThinkingLevel { pattern } => {
-                eprintln!(
-                    "Warning: Invalid thinking level in pattern \"{pattern}\". Using default instead."
+                diagnostics::report(
+                    format!("scope-thinking-level|{pattern}"),
+                    format!(
+                        "Invalid thinking level in pattern \"{pattern}\". Using default instead."
+                    ),
                 );
             }
             model_scope::ScopeDiagnostic::Ambiguous { pattern, providers } => {
-                eprintln!(
-                    "Warning: Model \"{pattern}\" is offered by multiple providers ({}); adding one per provider. Use \"<provider>/{pattern}\" to pick one.",
-                    providers.join(", ")
+                diagnostics::report(
+                    format!("scope-ambiguous|{pattern}"),
+                    format!(
+                        "Model \"{pattern}\" is offered by multiple providers ({}); adding one per provider. Use \"<provider>/{pattern}\" to pick one.",
+                        providers.join(", ")
+                    ),
                 );
             }
         }
