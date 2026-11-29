@@ -628,30 +628,46 @@
       // OSC 8 超链接标记：`ESC ] 8 ; 参数 ; URI ST` 开、`ESC ] 8 ; ; ST` 关（ST = BEL 或 `ESC \`）。
       const OSC8_PATTERN = /\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)(?:\x1b\\|\x07)/g;
 
-      // 把终端输出里的 OSC 8 超链接转成可点的 `<a>`，其余文字照常转义。
-      // 链接跨行时在行尾自动收口（终端里这种写法极少，不做跨行补全）。
-      function escapeWithLinks(text) {
+      // 按 OSC 8 标记把文本切成若干段：`href` 为 null 表示普通文字，非 null 表示链接标签。
+      // 未闭合的链接一直延续到文本末尾（终端里跨行写法极少，不做跨行补全）。
+      function splitOsc8Links(text) {
         const raw = String(text);
-        let out = '';
+        const parts = [];
+        let href = null;
         let last = 0;
-        let open = false;
         for (const match of raw.matchAll(OSC8_PATTERN)) {
-          out += escapeHtml(raw.slice(last, match.index));
+          if (match.index > last) parts.push({ text: raw.slice(last, match.index), href });
           last = match.index + match[0].length;
-          if (match[1]) {
-            const href = sanitizeMarkdownUrl(match[1]);
-            if (href) {
-              out += `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">`;
-              open = true;
-            }
-          } else if (open) {
-            out += '</a>';
-            open = false;
-          }
+          href = match[1] ? sanitizeMarkdownUrl(match[1]) : null;
         }
-        out += escapeHtml(raw.slice(last));
-        if (open) out += '</a>';
-        return out;
+        if (last < raw.length) parts.push({ text: raw.slice(last), href });
+        return parts;
+      }
+
+      function linkTag(href, inner) {
+        return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+      }
+
+      // 把终端输出里的 OSC 8 超链接转成可点的 `<a>`，其余文字照常转义。
+      function escapeWithLinks(text) {
+        return splitOsc8Links(text)
+          .map(({ text: t, href }) => (href ? linkTag(href, escapeHtml(t)) : escapeHtml(t)))
+          .join('');
+      }
+
+      // 语法高亮版：每段各自高亮（链接边界会重置高亮状态，带链接的工具输出极少见），
+      // 链接标签照常包成 `<a>`，不再把 OSC 8 整段剥掉只剩文字。
+      function highlightWithLinks(text, lang) {
+        const highlight = (s) => {
+          try {
+            return hljs.highlight(s, { language: lang }).value;
+          } catch {
+            return escapeHtml(s);
+          }
+        };
+        return splitOsc8Links(text)
+          .map(({ text: t, href }) => (href ? linkTag(href, highlight(t)) : highlight(t)))
+          .join('');
       }
 
       function sanitizeMarkdownUrl(value) {
@@ -895,23 +911,10 @@
         const remaining = lines.length - maxLines;
 
         if (lang) {
-          // 语法高亮途径不拆链接：OSC 8 标记先剥掉，只留链接文字
-          text = text.replace(OSC8_PATTERN, '');
-          let highlighted;
-          try {
-            highlighted = hljs.highlight(text, { language: lang }).value;
-          } catch {
-            highlighted = escapeHtml(text);
-          }
+          const highlighted = highlightWithLinks(text, lang);
 
           if (remaining > 0) {
-            const previewCode = displayLines.join('\n');
-            let previewHighlighted;
-            try {
-              previewHighlighted = hljs.highlight(previewCode, { language: lang }).value;
-            } catch {
-              previewHighlighted = escapeHtml(previewCode);
-            }
+            const previewHighlighted = highlightWithLinks(displayLines.join('\n'), lang);
 
             return `<div class="tool-output expandable" onclick="if(window.getSelection().toString())return;this.classList.toggle('expanded')">
               <div class="output-preview"><pre><code class="hljs">${previewHighlighted}</code></pre>

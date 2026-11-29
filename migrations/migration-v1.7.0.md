@@ -3,9 +3,10 @@
 > **来源**：pi 仓库 tag `v1.5.2` → `v1.7.0`（含 `[1.6.0]` / `[1.6.1]` / `[1.7.0]` 三段，末尾另记
 > `[Unreleased]`）各包 `packages/*/CHANGELOG.md`，逐条对照 prux 现码核对（引用点写了 `文件:行号`）。
 > prux 基线：pi **1.5.2**（上一份指南 `migrations/migration-v1.5.2.md` 已收口）。
-> 状态：第一节的 🔧 与 ⚠️ 条目（除 1.16 / 1.19 / 1.20 判定为不实现或已由 diagnostics 通道覆盖）、
-> 第二节的 2.1–2.7、第四节数据面已陆续移植（各条末尾的「本次已修」写明落点）；
-> 仍待处理的是 1.25 的 Windows 一半、1.26 的「链接可点」一半、4.5 的 Google strict。
+> 状态：第一节的 🔧 与 ⚠️ 条目（1.16 / 1.27 为明确不实现或不修）、第二节的 2.1–2.7、第四节数据面
+> 与 1.26 的导出链接均已完成，落点写在各自条目的「本次已修」里；仍开着的是 2.8（Radius / `pi-image` /
+> `pi-decision`，需新增 provider，不排期）、2.9（无移植价值），以及 1.5 / 1.25 的 Windows 分支
+> （代码已就位但本仓工具链交叉编译缺 mingw，未跑过类型检查，也未实测）。
 >
 > **收录规则**：只收录 ① prux 已实现功能的 bug 修复/行为变更 ② 1.5.2→1.7.0 区间内 pi 新增的能力。
 > prux 没有、且在本区间之前就已存在的 pi 能力（Bedrock、Radar/Radius、openai-codex、Codex CLI、
@@ -63,6 +64,9 @@
 剥成相对形式再交 fd），`**/` 只按「零或多级」语义展开。补「path 是子目录 + pattern 带子目录」
 与「项目根下有同名子目录」两条用例。
 
+**本次已修**：带 `/` 的 pattern 改成按搜索目录拼 `"{search}/{pattern}"` 再配 `--full-path`，不再改写成
+`**/<pattern>`——`path: "src"` 下 `src/*.ts` 只命中 `src/a.ts`，`**/src/*.ts` 才按任意深度匹配。
+
 #### 1.2 ⚠️ read 把「模型不支持图片」写进会话正文
 
 **pi 1.6.0 Fixed**（#12131）：read 曾把「当前模型不支持图片」的提示存进工具结果，切到视觉模型后
@@ -74,6 +78,10 @@
 
 **建议**：正文只留占位符本身，把「不支持图片」改成渲染层的一次性警告（复用 `note_warning_once`，
 `src/core/agent_session.rs:604-611`）。
+
+**本次已修**：正文只写 `[Image content omitted: no image was attached.]`，原因落 details 的
+`imageOmitted: model_does_not_support_images`，可回放文本里不再出现「模型不支持图片」。
+TUI 一次性警告没加：原因已在 details 且该提示每次 read 都会出现，加警告等于重复。
 
 #### 1.3 🔧 bash：输出以「超长行 + 空行」结尾时返回 `(no output)`
 
@@ -87,6 +95,9 @@
 
 **建议**：尾巴为空但发生过截断时，回退到「该行结尾 N 字符」而不是 `(no output)`；补两条用例
 （大行 + 空行、大行 + 空行且临时文件不可写）。
+
+**本次已修**：截断提示统一由 `build_bash_output` 拼：`last_line_partial` 时报「该行结尾 N 字符 + 行长」，
+并按 `full_output_note` 说明存档去向，「大行 + 空行」不再出现 `3-2` 这种倒挂区间，也不再落回 `(no output)`。
 
 #### 1.4 🔧 bash：完整输出临时文件写失败被静默吞掉
 
@@ -102,6 +113,10 @@
 **建议**：`ToolOperations::write_output_file` 改成带原因的 `Result`，把原因放进 details 的新字段
 （新增字段见 2.5），TUI 与模型上下文都要能看到。
 
+**本次已修**：写失败的原因经 `full_output_error` 带到 details 的 `fullOutputError`，上下文里按三种情形
+说明——有存档给路径、存不下给原因（`Full output could not be saved: <err>`）、没尝试存档给
+`Full output was not saved.`。
+
 #### 1.5 🔧 Windows：找不到 Git for Windows 时退回 WSL 的 `System32\bash.exe`
 
 **pi 1.6.1 Fixed**（#12408）：装在 Program Files 之外的 Git for Windows 会漏检，命令被交给 WSL
@@ -111,6 +126,9 @@
 没有 `git var` 探测，PATH 里 WSL 的 `bash.exe` 会被优先命中（Windows 专属）。
 
 **建议**：Windows 分支先 `git var GIT_SHELL_PATH`，失败再退回现有的 PATH 扫描；结果缓存一次。
+
+**本次已修**：`git_bash_path()` 先问 PATH 上的 `git var GIT_SHELL_PATH`（并校验可执行），失败才退回 PATH
+扫描与 `/bin/bash`；结果由 `BASH_PATH` 的 `get_or_init` 缓存一次。Windows 分支同上一条，未实测。
 
 #### 1.6 ⚠️ 键位提示与「取消键」写死，没跟配置走
 
@@ -157,6 +175,10 @@ Anthropic 流内 `api_error`、OpenRouter 空响应与 "stopped before completin
 **建议**：按上游四个 PR 的字符串补表，并给「宽泛命中」加一层收窄——现在裸 `"connection"`
 会把参数校验类错误也判成可重试。
 
+**本次已修**：CODES 补 525；文案补 `the provider is temporarily unavailable`、
+`ended the response before it was complete`、`the connection to the provider was reset`、
+`reported a failure while generating the response`、`request rate increased too quickly`。
+
 #### 1.9 🔧 `request_too_large` 子串误判成上下文溢出
 
 **pi 1.6.1 Fixed**（#12343 / #12438）：`plugin_request_too_large` 这类嵌在长标识符里的错误码曾被
@@ -164,6 +186,9 @@ Anthropic 流内 `api_error`、OpenRouter 空响应与 "stopped before completin
 
 **prux 现状**：`src/core/agent_session.rs:3306` 用裸子串判断，同 bug。**建议**：按上游改成
 「错误码整体等于/始于已知溢出码」，或要求词边界匹配。
+
+**本次已修**：`request_too_large` 改由 `contains_identifier` 判独立错误码（前后不能紧邻标识符字符），
+`plugin_request_too_large` 不再触发压缩重试。
 
 #### 1.10 🔧 strict 工具：三处口径不对
 
@@ -181,6 +206,10 @@ Anthropic 流内 `api_error`、OpenRouter 空响应与 "stopped before completin
 
 **建议**：抽一个共用的 schema 体检函数（遍历找缺 `type` 的节点 + 判 tuple），completions / responses /
 anthropic 三处各自消费；补金样例测试。
+
+**本次已修**：新增 `provider::schema_is_strict_safe`（递归找缺 `type` 的节点），completions 与 responses
+都按它决定是否给单个工具下发 `strict`；Responses 现在显式发 `strict`（Copilot 不再误按 strict 处理）；
+Anthropic 的非 strict 工具保留根 `additionalProperties` 与 `$schema`。
 
 #### 1.11 ⚠️ system 消息角色：`developer` 只该给 `api.openai.com`
 
@@ -230,6 +259,10 @@ block 原因与 safety ratings；`xhigh` 曾报 `Unsupported Google thinking lev
 **建议**：先加两个可选字段（序列化兼容），再把 OpenRouter 的
 `completion_tokens_details.{reasoning_tokens,image_tokens}` 与 `image_output` 单价接上。
 
+**本次已修**：`Usage` / `Cost` 加 `image_output`，图片与分类器都从
+`completion_tokens_details.reasoning_tokens` 接上 `reasoning`；`apply_image_output_rate` 按
+`cost.imageOutput` 把图片那部分输出 token 重算，没有拆分单价时全部按文本价。
+
 #### 1.14 🔧 OpenRouter 图片生成失败仍报成功，也不用上报金额
 
 **pi 1.7.0 Fixed**：没有 `choices`、provider 返回错误、`finish_reason` 不成功时曾报成功；现在还应
@@ -240,6 +273,9 @@ block 原因与 safety ratings；`xhigh` 曾报 `Unsupported Google thinking lev
 
 **建议**：按 chat 侧同一套判定处理（`completions.rs:1620` 已有 finish_reason 归类可复用）。
 
+**本次已修**：没有 `choices`、`finish_reason` 非 `stop`、响应带 `error` 都按失败返回；
+费用先走目录单价再用 `apply_reported_cost` 采用 OpenRouter 上报的实付金额。
+
 #### 1.15 🔧 分类器结果没有 `responseId`，也不采用上报金额
 
 **pi 1.6.1 Added**：分类器结果新增 `responseId`（OpenRouter System One 填 generation ID），其计费金额
@@ -249,6 +285,9 @@ block 原因与 safety ratings；`xhigh` 曾报 `Unsupported Google thinking lev
 费用只走 `compute_cost` 估算。
 
 **建议**：字段与 `usage` 里的 `totalFromProvider` 一起加（与 chat 侧 1.5.2 迁移的 2.11 同口径）。
+
+**本次已修**：`ClassifierResult.response_id` 落地（OpenRouter System One 的 generation id），金额同样走
+`apply_reported_cost`，上报值优先于目录估算。
 
 #### 1.16 ❌ 明确不实现：Copilot 的改工具缓存失效与 `reasoning_opaque` 回传
 
@@ -283,6 +322,9 @@ Claude 5.x / GPT-6 上生效，prux 侧没有可验证的 Copilot 订阅环境�
 
 **建议**：`read_file` 返回 `Result`（或附带 `Option<String>` 诊断），由启动路径统一收集一条 warning，
 交互模式进聊天、其它模式写 stderr。
+
+**本次已修**：解析失败走 `diagnostics::report`（key 为 `models-json-parse|<path>`），`read_file` 仍返回
+`None` 让调用方按内置目录继续；TUI 启动与会话切换把未上报项送进聊天区，RPC 写 stderr。
 
 #### 1.19 ⚠️ 「模型回落」只在启动时报
 
@@ -325,6 +367,9 @@ stderr，同一问题只报一次（SDK 侧 `takeUnreportedDiagnostics()`）。
 
 **建议**：两处共用同一个「最后一条有正文的 assistant 消息」helper。
 
+**本次已修**：新增 `agent_session::last_assistant_text`（跳过没有正文的 assistant 消息），
+`/copy`（`handlers/mouse.rs`）与 RPC `get_last_assistant_text` 共用。
+
 #### 1.22 🔧 `/login` 对失败的 `!command` 凭据仍显示「已配置」
 
 **pi 1.6.1 Fixed**（#12164）：auth.json 里是取不出来的 `!command` 时 `/login` 显示已配置、请求却报
@@ -335,6 +380,9 @@ stderr，同一问题只报一次（SDK 侧 `takeUnreportedDiagnostics()`）。
 但 `src/core/model_config.rs:239-241` 的 `config_value_configured` 对 `!` 开头恒返回 `true`。
 
 **建议**：`config_value_configured` 对 `!` 开头实际跑一次（结果短缓存），失败返回未配置 + 原因。
+
+**本次已修**：`config_value_configured` 对 `!` 开头改走 `cached_command_key`（带 TTL 缓存，失败与空输出
+都不入缓存），解析不出值即算未配置。
 
 #### 1.23 ✅ 已修：`showCacheMissNotices` 已拆成逐类别的 notices 设置
 **本次已修**：`NoticeKind` + `read_notice` / `write_notice`（`src/core/settings_manager.rs`），
@@ -401,9 +449,10 @@ Unix 侧给 SIGTSTP 装 handler（先 `restore_terminal_modes`，`SIGCONT` 后�
 - ⚠️ 同一处仍有缺口：自定义工具输出里的 OSC 8 超链接转义码会原样进 HTML（上游 1.6.0 修的是
   「链接变成不可点的原始转义码」）。
   **本次已修**：`strip_escapes()`（`src/core/export_html/export.rs`）只剥 OSC 8 以外的转义序列，
-  OSC 8 标记原样带进页面；导出页的 `escapeWithLinks()`（`assets/export-html/template.js`）
-  把纯文本工具输出里的 OSC 8 转成 `<a href target=_blank rel=noopener>`，URL 仍过
-  `sanitizeMarkdownUrl` 白名单。**限制**：语法高亮路径仍只剥标记不拆链接（链接文字保留）。
+  OSC 8 标记原样带进页面；导出页的 `splitOsc8Links()` / `escapeWithLinks()`
+  （`assets/export-html/template.js`）把工具输出里的 OSC 8 转成
+  `<a href target=_blank rel=noopener>`，URL 仍过 `sanitizeMarkdownUrl` 白名单。
+  语法高亮路径（`highlightWithLinks()`）同样拆成链接，代价是各段独立高亮，链接边界会重置高亮状态。
 
 ### D. TUI / 终端 / 渲染
 
@@ -441,6 +490,8 @@ Konsole），kitty / WezTerm 接受无符号 ID，sixel / iTerm2 / halfblocks �
 
 **建议**：超过 8192 字符直接按纯文本输出。
 
+**本次已修**：`MAX_HYPERLINK_URL_CHARS = 8192`，`linkable()` 超限即不加链接，按纯文本渲染。
+
 #### 1.30 🔧 prompt 历史重复入栈
 
 **pi 1.6.1 / 1.6.0 Fixed**（#12279）：`Editor.addToHistory()` 对已在历史里的 prompt 会再存一遍，
@@ -451,6 +502,8 @@ Konsole），kitty / WezTerm 接受无符号 ID，sixel / iTerm2 / halfblocks �
 
 **建议**：push 前先按文本查一次并移除旧项。
 
+**本次已修**：`Editor::submit` 先 `rposition` 找到同文本的旧条目并 `remove`，再 `push` 到最新位置。
+
 #### 1.31 🔧 Wayland 下 `wl-copy` 猜错 MIME，剪贴板内容被丢弃
 
 **pi 1.6.1 Fixed**（#12446）：以 `def` 开头的文本会被猜成 `application/x-ruby` 一类非文本类型，
@@ -460,6 +513,8 @@ Klipper 等剪贴板管理器直接丢弃；现在固定 `text/plain`。
 
 **建议**：加 `--type text/plain`。
 
+**本次已修**：`wl-copy` 固定带 `--type text/plain`，不再按内容嗅探 MIME。
+
 #### 1.32 🔧 Mermaid 超宽时静默回退源码
 
 **pi 1.6.1 Fixed**（#12324）：图比终端宽时无解释地回退成源码，现在提示需要多少列。
@@ -468,6 +523,10 @@ Klipper 等剪贴板管理器直接丢弃；现在固定 `text/plain`。
 `src/modes/tui/render/markdown.rs:782` 静默渲染源码。
 
 **建议**：把 `TooWide` 的列数带到渲染层，附一行说明（与 pi 文案同义即可）。
+
+**本次已修**：`render_mermaid` 的 `TooWide` 不再吞成 `None`，改回
+`(None, Some("Mermaid diagram needs N columns, but only M are available; showing the source."))`，
+渲染层把这行提示挂在代码块里。
 
 #### 1.33 ⚠️ 设置列表提示写死键名（与 1.6 同源）
 
