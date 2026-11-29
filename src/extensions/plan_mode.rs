@@ -1346,6 +1346,7 @@ impl PlanMode {
                 SelectOption::new("Stay in plan mode"),
                 SelectOption::new("Refine the plan"),
             ],
+            blocked_kind: None,
         });
     }
 }
@@ -1790,7 +1791,9 @@ mod tests {
         // 回执，在途写入不完成）→ 扫描出需要的 Select 请求
         let (id, title, options) = loop {
             match crate::core::extensions::take_pending_ui() {
-                Some(core::extensions::ExtensionUiRequest::Select { id, title, options }) => {
+                Some(core::extensions::ExtensionUiRequest::Select {
+                    id, title, options, ..
+                }) => {
                     break (
                         id,
                         title,

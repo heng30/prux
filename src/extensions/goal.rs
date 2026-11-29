@@ -1456,6 +1456,7 @@ fn command_goal(host: &mut dyn CommandHost, raw: &str) -> bool {
             id,
             title: "Replace goal?".to_string(),
             options: vec![SelectOption::new("Replace"), SelectOption::new("Cancel")],
+            blocked_kind: None,
         });
         return false;
     }

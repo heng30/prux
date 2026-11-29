@@ -17,7 +17,9 @@ use super::super::{
     overlay,
 };
 use crate::{
-    core::{self, compaction, login_registry, model_refresh, provider::AgentMessage},
+    core::{
+        self, compaction, login_registry, model_refresh, provider::AgentMessage, settings_manager,
+    },
     extensions::footer,
     modes::tui::render,
     utils::{
@@ -627,6 +629,10 @@ impl App {
             // 压缩时的覆盖值失效，回到 usage 锚点估算（须在推入前判定——m 会被 move）
             let fresh_usage = compaction::usable_usage(&m).is_some();
 
+            // provider 扣下推理块时提示（`notices.reasoningDrops`，默认关闭）。
+            // 计数会随历史回放重复上报，只有比上一条 assistant 更多才是新的损失。
+            self.notice_reasoning_drops(&m);
+
             // toolResult 消息由 turn_end 的 toolResults 渲染，message_end 跳过避免重复
             // run_loop 会对用户提交的消息再次 emit message_end；
             // 若与 messages 末尾同角色同文本则跳过，避免流式期间重复显示
@@ -650,6 +656,48 @@ impl App {
             self.clear_streaming();
             self.refresh_context_percent();
         }
+    }
+
+    /// provider 报告「本次请求扣下了多少推理块」时提示（`notices.reasoningDrops`）。
+    ///
+    /// provider 会在回放同一条历史时重复上报同一个计数，因此只在与上一条 assistant
+    /// 消息的计数相比更大时才提示——否则每一轮都会重复同一条警告。
+    fn notice_reasoning_drops(&mut self, message: &AgentMessage) {
+        if !settings_manager::read_notice(settings_manager::NoticeKind::ReasoningDrops) {
+            return;
+        }
+
+        /// 一条消息上 provider 报告的被扣推理块数（无该诊断时为 0）。
+        fn dropped(message: &AgentMessage) -> u64 {
+            message
+                .diagnostics
+                .as_ref()
+                .and_then(|d| d.get("droppedReasoning"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+        }
+
+        let count = dropped(message);
+        let previous = self
+            .messages
+            .iter()
+            .rev()
+            .find(|prev| prev.role == "assistant")
+            .map(dropped)
+            .unwrap_or(0);
+        if count <= previous {
+            return;
+        }
+
+        let noun = if count == 1 {
+            "reasoning item"
+        } else {
+            "reasoning items"
+        };
+        self.push_msg(
+            format!("Provider dropped {count} {noun} from the request (details in session)"),
+            MsgLevel::Warning,
+        );
     }
 
     /// tool_execution_start：记录工具启动时间（渲染 `Elapsed` 实时计时用）；
@@ -1482,6 +1530,55 @@ mod tests {
     }
 
     /// `notices.cacheWarming`：默认不提示保温；开启后提示成本（含扩展覆盖标注）。
+    /// `notices.reasoningDrops`：provider 扣下推理的提示。
+    ///
+    /// 三件事要同时成立才提示：设置开启、计数比上一条 assistant 更多、消息确实带诊断。
+    #[test]
+    fn reasoning_drop_notice_is_gated_and_only_fires_on_growth() {
+        let _ad = crate::test_support::AgentDirGuard::temp();
+        let mut app = App::new();
+
+        let with_drops = |count: u64| {
+            let mut msg = AgentMessage::user_text("answer");
+            msg.role = "assistant".to_string();
+            msg.diagnostics = Some(serde_json::json!({ "droppedReasoning": count }));
+            msg
+        };
+
+        // 设置关着：即便计数增长也不提示
+        app.notice_reasoning_drops(&with_drops(2));
+        assert!(app.system_messages.is_empty(), "默认不提示推理丢弃");
+
+        crate::core::settings_manager::write_notice(
+            crate::core::settings_manager::NoticeKind::ReasoningDrops,
+            true,
+        )
+        .unwrap();
+
+        let mut first = with_drops(2);
+        app.notice_reasoning_drops(&first);
+        assert_eq!(app.system_messages.len(), 1);
+        let text = crate::modes::tui::app::sys_msg_text(&app.system_messages[0].1);
+        assert!(text.contains("dropped 2 reasoning items"), "{text}");
+
+        // 计数没增长（回放同一条历史）：不重复提示
+        first.role = "assistant".to_string();
+        app.messages.push(first);
+        app.notice_reasoning_drops(&with_drops(2));
+        assert_eq!(app.system_messages.len(), 1, "同一计数不该重复提示");
+
+        // 计数增长：提示一次，单数用单数名词
+        app.notice_reasoning_drops(&with_drops(3));
+        assert_eq!(app.system_messages.len(), 2);
+        let text = crate::modes::tui::app::sys_msg_text(&app.system_messages[1].1);
+        assert!(text.contains("dropped 3 reasoning items"), "{text}");
+
+        // 没有诊断的消息：不提示
+        let plain = AgentMessage::user_text("no drops");
+        app.notice_reasoning_drops(&plain);
+        assert_eq!(app.system_messages.len(), 2);
+    }
+
     #[test]
     fn cache_warm_notice_is_gated_by_notices_cache_warming() {
         let _ad = crate::test_support::AgentDirGuard::temp();

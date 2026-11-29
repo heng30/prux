@@ -54,10 +54,10 @@ mod review;
 use crate::{
     core::{
         extensions::{
-            BeforeToolCallOutcome, Extension, ExtensionCommand, ExtensionHook, ExtensionMode,
-            ExtensionSetting, ExtensionTool, ExtensionUiRequest, ForkProjectInfo, SelectOption,
-            SubcommandDef, ToolExecCtx, UiNotifyLevel, ask_pending, ask_prompt, request_ui,
-            ui_ready,
+            BeforeToolCallOutcome, DialogBlockedKind, Extension, ExtensionCommand, ExtensionHook,
+            ExtensionMode, ExtensionSetting, ExtensionTool, ExtensionUiRequest, ForkProjectInfo,
+            SelectOption, SubcommandDef, ToolExecCtx, UiNotifyLevel, ask_pending,
+            ask_prompt_with_kind, request_ui, ui_ready,
         },
         provider::AgentMessage,
         session_manager::Session,
@@ -399,9 +399,14 @@ async fn settle_action(tool: &str, settings: &Settings, outcome: &Outcome) -> (A
         SelectOption::styled(ASK_DENY, "error"),
     ];
     // 等待期间不持任何锁；回合被 abort 时 future 被 drop，等同于取消。
-    match ask_prompt(title, options, Some(ASK_TIMEOUT))
-        .await
-        .as_deref()
+    match ask_prompt_with_kind(
+        title,
+        options,
+        Some(DialogBlockedKind::Permission),
+        Some(ASK_TIMEOUT),
+    )
+    .await
+    .as_deref()
     {
         Some(ASK_ONCE) => (Action::Allow, true),
         Some(ASK_SESSION) => {

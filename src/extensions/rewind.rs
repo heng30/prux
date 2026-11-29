@@ -216,6 +216,7 @@ fn confirm_panel_request(id: u64, preview: &str) -> ExtensionUiRequest {
             SelectOption::new(format!("{KEY_DISCARD}  Rewind and discard the input")),
             SelectOption::new(format!("{KEY_CANCEL}  Cancel")),
         ],
+        blocked_kind: None,
     }
 }
 
@@ -254,7 +255,9 @@ mod tests {
     #[test]
     fn confirm_panel_offers_edit_discard_cancel() {
         match confirm_panel_request(42, "hello world") {
-            ExtensionUiRequest::Select { id, title, options } => {
+            ExtensionUiRequest::Select {
+                id, title, options, ..
+            } => {
                 assert_eq!(id, 42);
                 assert!(title.contains("hello world"), "got: {title}");
                 assert_eq!(options.len(), 3);

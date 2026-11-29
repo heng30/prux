@@ -4,6 +4,7 @@
 //! 渲染在 `render::panel`，事件处理在 `handlers::panels`。
 
 use super::line_input::InputBox;
+use crate::modes::tui::program_status::BlockedKind;
 
 /// 模态选择面板类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +159,10 @@ pub struct PanelLayer {
     pub filter: InputBox,
     /// 当前选中项在过滤后列表中的下标。
     pub selected: usize,
+    /// 上报给终端的阻塞原因（OSC 7501 的 `kind`）；None = 按面板类型推导。
+    ///
+    /// 只有扩展的 `Select` 会设（扩展可声明自己是在等授权还是等作答）。
+    pub blocked_kind: Option<BlockedKind>,
 }
 
 /// 模态选择面板（键盘独占）
@@ -187,6 +192,7 @@ impl Panel {
             items,
             filter: Default::default(),
             selected: 0,
+            blocked_kind: None,
         });
         self.active = true;
     }
@@ -199,6 +205,7 @@ impl Panel {
             items,
             filter: Default::default(),
             selected: 0,
+            blocked_kind: None,
         });
         self.active = true;
     }

@@ -259,7 +259,9 @@ impl GuiApp {
     /// 处理一条扩展 UI 请求。
     fn apply_request(&mut self, request: ExtensionUiRequest, cx: &mut Context<Self>) {
         match request {
-            ExtensionUiRequest::Select { id, title, options } => {
+            ExtensionUiRequest::Select {
+                id, title, options, ..
+            } => {
                 // 一次只显示一个覆盖层：先把占着位置的那个按「取消」收掉，
                 // 否则它的发起方（`ask_prompt` 等待者 / 覆盖层扩展）永远等不到回音
                 self.dismiss_overlay();

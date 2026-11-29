@@ -23,6 +23,7 @@ use std::{
     },
     time::Duration,
 };
+use strum_macros::IntoStaticStr;
 use tokio::sync::oneshot::Sender;
 
 /// 表单宿主：把问卷交给能渲染表单的一方（如 ACP 客户端），返回用户作答。
@@ -110,6 +111,21 @@ impl SelectOption {
     }
 }
 
+/// 扩展对话框在终端上必须上报成哪一种阻塞原因（OSC 7501 的 `kind` 字段）。
+///
+/// 由宿主映射到自己的 `BlockedKind`：permission（等授权） / question（等回答） / login（等登录）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
+pub enum DialogBlockedKind {
+    /// 等用户授权（权限确认）。
+    Permission,
+    /// 等用户回答问题（默认：普通选择/输入对话框）。
+    #[default]
+    Question,
+    /// 等用户完成登录。
+    Login,
+}
+
 /// 扩展发起的 UI 请求
 #[derive(Debug, Clone)]
 pub enum ExtensionUiRequest {
@@ -121,6 +137,8 @@ pub enum ExtensionUiRequest {
         title: String,
         /// 供选择的候选选项。
         options: Vec<SelectOption>,
+        /// 上报给终端的阻塞原因；默认 [`DialogBlockedKind::Question`]。
+        blocked_kind: Option<DialogBlockedKind>,
     },
     /// 纯通知（聊天区系统消息，无后续交互）
     Notify { text: String, level: UiNotifyLevel },
@@ -327,6 +345,19 @@ pub async fn ask_prompt(
     options: Vec<SelectOption>,
     timeout: Option<Duration>,
 ) -> Option<String> {
+    ask_prompt_with_kind(title, options, None, timeout).await
+}
+
+/// 同 [`ask_prompt`]，额外声明这个对话框在终端上算哪一种阻塞原因。
+///
+/// 权限确认类扩展（如工具前门控）应当传 `Some(DialogBlockedKind::Permission)`，
+/// 登录类传 `Some(DialogBlockedKind::Login)`；`None` 与 [`ask_prompt`] 等价（按 question 上报）。
+pub async fn ask_prompt_with_kind(
+    title: impl Into<String>,
+    options: Vec<SelectOption>,
+    blocked_kind: Option<DialogBlockedKind>,
+    timeout: Option<Duration>,
+) -> Option<String> {
     if !ui_ready() || options.is_empty() {
         return None;
     }
@@ -340,6 +371,7 @@ pub async fn ask_prompt(
         id,
         title: title.into(),
         options,
+        blocked_kind,
     });
 
     // 发送端被丢弃只发生在异常路径（正常取消走 submit_ui_choice(id, None)）。

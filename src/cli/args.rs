@@ -8,6 +8,7 @@ use crate::{
         self,
         extensions::{CliFlagDef, ExtensionSubcommand},
     },
+    utils::paths,
 };
 use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand, error::ErrorKind};
 use std::collections::HashSet;
@@ -188,6 +189,9 @@ pub struct Args {
     pub no_context_files: bool,
 
     // ---------- 其他选项 ----------
+    /// Config directory for settings, auth, and resources (overrides PRUX_AGENT_DIR)
+    #[arg(long = "agent-dir", value_name = "DIR")]
+    pub agent_dir: Option<String>,
     /// Show version
     #[arg(short = 'v', long = "version", action = ArgAction::Version)]
     pub version: (),
@@ -253,6 +257,101 @@ fn parse_thinking_level(s: &str) -> Result<String, String> {
 }
 
 impl Args {
+    /// 从原始 argv 里取出 `--agent-dir <dir>` 并写进 `PRUX_AGENT_DIR`。
+    ///
+    /// 必须在任何 [`crate::core::settings_manager::agent_dir`] 调用之前跑（`bootstrap` 开头）：
+    /// 扩展注册、`agent_dir/bin` 入 PATH 与崩溃钩子都按它定位配置，而这些都早于 clap 解析。
+    /// 值按 cwd 解析成绝对路径，这样上报给终端的 resume 命令不依赖进程当前目录；
+    /// `--` 之后的参数是消息，不参与扫描。缺值时返回错误文案，由调用方打印后退出。
+    pub fn apply_agent_dir_arg() -> Result<(), String> {
+        let raw: Vec<String> = std::env::args().skip(1).collect();
+        let mut iter = raw.iter();
+        let mut dir: Option<String> = None;
+        while let Some(arg) = iter.next() {
+            if arg == "--" {
+                break;
+            }
+            if arg == "--agent-dir" {
+                dir = Some(
+                    iter.next()
+                        .cloned()
+                        .ok_or("--agent-dir requires a directory")?,
+                );
+            } else if let Some(rest) = arg.strip_prefix("--agent-dir=") {
+                dir = Some(rest.to_string());
+            }
+        }
+
+        let Some(dir) = dir else { return Ok(()) };
+        if dir.is_empty() {
+            return Err("--agent-dir requires a directory".to_string());
+        }
+        let resolved = paths::resolve_path(&dir, &paths::cwd().to_string_lossy());
+        unsafe { std::env::set_var("PRUX_AGENT_DIR", &resolved) };
+        Ok(())
+    }
+
+    /// 从原始 argv 采集「限制/资源类」参数（`--tools read --no-extensions` 这类），原样返回。
+    ///
+    /// 恢复会话时这些参数必须带上：会话不能丢掉自己的工具白名单或技能限制。
+    /// 值与 flag 原样保留（`-t read` 就是两个 token），终端会把恢复命令与启动命令行比较。
+    /// `--` 之后的参数是消息，不参与采集。
+    pub fn resume_restrictions() -> Vec<String> {
+        /// 带值的限制参数。
+        const WITH_VALUE: &[&str] = &[
+            "--tools",
+            "-t",
+            "--exclude-tools",
+            "-x",
+            "--skill",
+            "--prompt-template",
+            "--theme",
+            "--use-theme",
+            "--system-prompt",
+            "--append-system-prompt",
+            "--models",
+        ];
+        /// 不带值的限制开关。
+        const SWITCHES: &[&str] = &[
+            "--no-tools",
+            "--no-builtin-tools",
+            "--no-extensions",
+            "--no-mcp",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--no-themes",
+            "--no-context-files",
+            "--approve",
+            "-a",
+            "--no-approve",
+        ];
+
+        let raw: Vec<String> = std::env::args().skip(1).collect();
+        let mut out = Vec::new();
+        let mut iter = raw.iter();
+        while let Some(arg) = iter.next() {
+            if arg == "--" {
+                break;
+            }
+            // `--flag=value` 形式整条就是一个 token
+            let name = arg.split('=').next().unwrap_or(arg);
+            if SWITCHES.contains(&name) {
+                out.push(arg.clone());
+                continue;
+            }
+            if !WITH_VALUE.contains(&name) {
+                continue;
+            }
+            out.push(arg.clone());
+            if !arg.contains('=')
+                && let Some(value) = iter.next()
+            {
+                out.push(value.clone());
+            }
+        }
+        out
+    }
+
     /// 从原始 argv 解析参数
     pub fn parse_from_env() -> Result<Args, clap::Error> {
         let raw: Vec<String> = std::env::args().skip(1).collect();

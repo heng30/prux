@@ -68,18 +68,23 @@ pub struct AssistantImages {
     pub timestamp: u64,
 }
 
-/// 构造失败结果：`stop_reason = "error"` 且不带输出，供入口层统一返回（不抛错）。
-pub(crate) fn error_result(model: &ModelConfig, message: impl Into<String>) -> AssistantImages {
-    AssistantImages {
-        api: model.api.clone(),
-        provider: model.provider.clone(),
-        model: model.model_id.clone(),
-        output: Vec::new(),
-        response_id: None,
-        usage: None,
-        stop_reason: "error".to_string(),
-        error_message: Some(message.into()),
-        timestamp: now_ms(),
+/// 图片生成的可选参数：交由 provider 控制的尺寸约束。
+///
+/// `None` 的字段不出现在请求体里（让 provider 用默认值）。JSON 形状与脚本侧一致：
+/// `{ aspectRatio?, size? }`；OpenRouter 侧映射成 `image_config.aspect_ratio` / `image_size`。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImageOptions {
+    /// 宽高比，如 `16:9`；None = 不约束。
+    pub aspect_ratio: Option<String>,
+    /// 尺寸档位，如 `2K`；None = 不约束。
+    pub size: Option<String>,
+}
+
+impl ImageOptions {
+    /// 一个字段都没设时返回 true（请求体里不带 `image_config`）。
+    pub fn is_empty(&self) -> bool {
+        self.aspect_ratio.is_none() && self.size.is_none()
     }
 }
 
@@ -90,6 +95,7 @@ pub(crate) fn error_result(model: &ModelConfig, message: impl Into<String>) -> A
 pub(crate) async fn generate_openrouter_images(
     model: &ModelConfig,
     input: &[ImageContent],
+    options: &ImageOptions,
 ) -> Result<AssistantImages> {
     if model.api_key.is_empty() {
         return Err(Error::msg(format!(
@@ -98,7 +104,7 @@ pub(crate) async fn generate_openrouter_images(
         )));
     }
 
-    let body = build_body(model, input);
+    let body = build_body(model, input, options);
     let client = http::build_client()?;
     let response = send_with_retry(
         || {
@@ -131,7 +137,8 @@ pub(crate) async fn generate_openrouter_images(
 /// 组装请求体：单条 user 消息（文本 / `image_url` 内容块）+ `modalities`。
 ///
 /// `modalities` 含 `text` 的条件是目录 `output` 里有 `text`（该模型除图片外还能返回文本）。
-fn build_body(model: &ModelConfig, input: &[ImageContent]) -> String {
+/// `options` 非空时附带 `image_config`（策略同上游：字段名 `aspect_ratio` / `image_size`）。
+fn build_body(model: &ModelConfig, input: &[ImageContent], options: &ImageOptions) -> String {
     let content: Vec<Value> = input
         .iter()
         .map(|item| match item {
@@ -152,13 +159,40 @@ fn build_body(model: &ModelConfig, input: &[ImageContent]) -> String {
         json!(["image"])
     };
 
-    json!({
+    let mut body = json!({
         "model": model.model_id,
         "messages": [{ "role": "user", "content": content }],
         "stream": false,
         "modalities": modalities,
-    })
-    .to_string()
+    });
+
+    if !options.is_empty() {
+        let mut config = serde_json::Map::new();
+        if let Some(aspect_ratio) = options.aspect_ratio.as_deref() {
+            config.insert("aspect_ratio".into(), json!(aspect_ratio));
+        }
+        if let Some(size) = options.size.as_deref() {
+            config.insert("image_size".into(), json!(size));
+        }
+        body["image_config"] = Value::Object(config);
+    }
+
+    body.to_string()
+}
+
+/// 构造失败结果：`stop_reason = "error"` 且不带输出，供入口层统一返回（不抛错）。
+pub(crate) fn error_result(model: &ModelConfig, message: impl Into<String>) -> AssistantImages {
+    AssistantImages {
+        api: model.api.clone(),
+        provider: model.provider.clone(),
+        model: model.model_id.clone(),
+        output: Vec::new(),
+        response_id: None,
+        usage: None,
+        stop_reason: "error".to_string(),
+        error_message: Some(message.into()),
+        timestamp: now_ms(),
+    }
 }
 
 /// 解析响应体：`usage` 计费 + 首个 choice 的文本与 `data:` 图片。
@@ -402,6 +436,7 @@ mod tests {
                     &[ImageContent::Text {
                         text: "draw a circle".into(),
                     }],
+                    &ImageOptions::default(),
                 )
                 .await;
 
@@ -465,6 +500,7 @@ mod tests {
                         data: "AAAA".into(),
                         mime_type: "image/png".into(),
                     }],
+                    &ImageOptions::default(),
                 )
                 .await;
 
@@ -481,6 +517,54 @@ mod tests {
         });
     }
 
+    /// `ImageOptions` 任一字段非空才带 `image_config`，字段名按 provider 约定映射。
+    #[test]
+    fn image_options_map_to_image_config() {
+        run_net_test(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async {
+                let (base, handle) = mock_json_server(200, r#"{"choices":[{"message":{}}]}"#).await;
+                let model = image_model(&base, "black-forest-labs/flux.2-flex");
+                let _ = super::super::generate_images(
+                    &model,
+                    &[ImageContent::Text { text: "x".into() }],
+                    &ImageOptions {
+                        aspect_ratio: Some("16:9".into()),
+                        size: Some("2K".into()),
+                    },
+                )
+                .await;
+
+                let request = handle.await.unwrap();
+                assert!(
+                    request.contains(r#""image_config":{"aspect_ratio":"16:9","image_size":"2K"}"#),
+                    "尺寸约束应按 provider 字段名透传：{request}"
+                );
+            });
+        });
+    }
+
+    /// 两个字段都为空时请求体不带 `image_config`（交给 provider 用默认值）。
+    #[test]
+    fn empty_image_options_omit_image_config() {
+        run_net_test(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async {
+                let (base, handle) = mock_json_server(200, r#"{"choices":[{"message":{}}]}"#).await;
+                let model = image_model(&base, "black-forest-labs/flux.2-flex");
+                let _ = super::super::generate_images(
+                    &model,
+                    &[ImageContent::Text { text: "x".into() }],
+                    &ImageOptions::default(),
+                )
+                .await;
+
+                let request = handle.await.unwrap();
+                assert!(!request.contains("image_config"), "{request}");
+            });
+        });
+    }
+
     /// 非 2xx（不可重试的 400）→ error 结果，带上状态码与响应体。
     #[test]
     fn provider_error_returns_error_result() {
@@ -493,6 +577,7 @@ mod tests {
                 let result = super::super::generate_images(
                     &model,
                     &[ImageContent::Text { text: "x".into() }],
+                    &ImageOptions::default(),
                 )
                 .await;
 
@@ -516,6 +601,7 @@ mod tests {
                 let result = super::super::generate_images(
                     &model,
                     &[ImageContent::Text { text: "x".into() }],
+                    &ImageOptions::default(),
                 )
                 .await;
 
@@ -541,6 +627,7 @@ mod tests {
                 let result = super::super::generate_images(
                     &chat,
                     &[ImageContent::Text { text: "x".into() }],
+                    &ImageOptions::default(),
                 )
                 .await;
                 assert_eq!(result.stop_reason, "error");
@@ -556,6 +643,7 @@ mod tests {
                 let result = super::super::generate_images(
                     &other,
                     &[ImageContent::Text { text: "x".into() }],
+                    &ImageOptions::default(),
                 )
                 .await;
                 assert_eq!(result.stop_reason, "error");

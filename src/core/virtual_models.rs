@@ -749,6 +749,7 @@ mod tests {
             &'a self,
             _model: &'a ModelConfig,
             _input: &'a [crate::core::provider::ImageContent],
+            _options: &'a crate::core::provider::ImageOptions,
         ) -> BoxFuture<'a, Result<crate::core::provider::AssistantImages>> {
             Box::pin(async { Err(Error::msg("unused")) })
         }

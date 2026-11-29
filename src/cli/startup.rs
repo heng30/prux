@@ -68,6 +68,11 @@ pub struct Startup {
     pub reload_ctx: ReloadCtx,
     /// `--verbose`：显示完整诊断输出。
     pub verbose: bool,
+    /// OSC 7577 的恢复令牌：启动最早期从 `OSC7577_TOKEN` 取走（子进程不再继承）；None = 终端不支持该协议。
+    pub program_resume_token: Option<String>,
+    /// 启动时键入的限制/资源类参数（`--tools`、`--no-extensions` 等），恢复会话时原样带回。
+    pub resume_restrictions: Vec<String>,
+
     /// `--tui`：GUI 二进制改跑交互 TUI（仅 `gui` feature 且非 Windows 时存在该参数）。
     #[cfg(all(feature = "gui", not(windows)))]
     pub tui: bool,
@@ -78,6 +83,17 @@ pub async fn bootstrap() -> Startup {
     // Windows 上把 `HOME` 统一成 `dirs::home_dir()`：PowerShell 不导出它、git bash 导出的是
     // POSIX 形式，不统一就会「换个 shell 换一份配置」。必须在 spawn 线程之前（见 [`ensure_home_env`]）。
     ensure_home_env();
+
+    // `--agent-dir <dir>`：在 clap 之前应用（扩展注册、`bin` 入 PATH、崩溃钩子都先读它）。
+    if let Err(message) = Args::apply_agent_dir_arg() {
+        eprintln!("Error: {message}");
+        std::process::exit(1);
+    }
+
+    // OSC 7577：终端给的恢复令牌必须在我们启第一个子进程之前取走，否则子进程会继承它。
+    let program_resume_token = tui::program_resume::take_token();
+    // 会话恢复时要带回的启动限制参数（同一次扫描：`--` 之后的是消息）。
+    let resume_restrictions = Args::resume_restrictions();
 
     // 进程标记（子进程继承）
     unsafe {
@@ -558,6 +574,8 @@ pub async fn bootstrap() -> Startup {
         no_themes: parsed.no_themes,
         reload_ctx,
         verbose: parsed.verbose,
+        program_resume_token,
+        resume_restrictions,
         #[cfg(all(feature = "gui", not(windows)))]
         tui: parsed.tui,
     }

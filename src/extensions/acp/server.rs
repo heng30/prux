@@ -297,7 +297,7 @@ async fn handle_prompt(
                 // 客户端取消回合时按规范必须当场回 `cancelled`，所以这里不会卡住。
                 while let Some(request) = extensions::take_pending_ui() {
                     match request {
-                        ExtensionUiRequest::Select { id, title, options } => {
+                        ExtensionUiRequest::Select { id, title, options, .. } => {
                             let choice = ask_permission(session_id, &title, &options).await;
                             extensions::submit_ui_choice(id, choice);
                         }

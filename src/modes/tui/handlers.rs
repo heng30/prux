@@ -2819,6 +2819,7 @@ mod tests {
             options: vec![crate::core::extensions::SelectOption::new(
                 "workflows  Workflows (1 runs)",
             )],
+            blocked_kind: None,
         });
         crate::modes::tui::maybe_handle_extension_ui(&shared);
         assert!(shared.borrow().panel.active, "一级菜单应打开");
@@ -2888,6 +2889,7 @@ mod tests {
             options: vec![crate::core::extensions::SelectOption::new(
                 "view  Fleet view",
             )],
+            blocked_kind: None,
         });
         crate::modes::tui::maybe_handle_extension_ui(&shared);
         assert!(shared.borrow().panel.active, "面板应打开");

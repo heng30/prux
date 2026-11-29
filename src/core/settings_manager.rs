@@ -358,6 +358,13 @@ pub fn agent_dir() -> PathBuf {
     }
 }
 
+/// 当前 agent 目录是否仍是默认的 `~/.prux`（`--agent-dir` / `PRUX_AGENT_DIR` 都没改过它）。
+///
+/// 恢复命令只在非默认时才需要带 `--agent-dir`，否则会把用户机器上的路径硬写进终端。
+pub fn uses_default_agent_dir() -> bool {
+    agent_dir() == default_agent_dir()
+}
+
 /// 测试构建下的兜底 agent 目录（进程级共享，与 `pin_test_agent_dir` 同一位置）。
 ///
 /// 未显式隔离的测试写盘只会落在这里，绝不污染真实 `~/.prux`。

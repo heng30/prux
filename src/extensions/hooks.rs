@@ -22,9 +22,10 @@ mod exec;
 use crate::{
     core::{
         extensions::{
-            AfterToolCallOutcome, BeforeToolCallOutcome, BoundaryOutcome, CommandHost, Extension,
-            ExtensionCommand, ExtensionHook, ExtensionMode, ExtensionTool, ForkProjectInfo,
-            SelectOption, SubcommandDef, UiNotifyLevel, UserPromptAction, ask_prompt,
+            AfterToolCallOutcome, BeforeToolCallOutcome, BoundaryOutcome, CommandHost,
+            DialogBlockedKind, Extension, ExtensionCommand, ExtensionHook, ExtensionMode,
+            ExtensionTool, ForkProjectInfo, SelectOption, SubcommandDef, UiNotifyLevel,
+            UserPromptAction, ask_prompt_with_kind,
         },
         provider::AgentMessage,
         session_manager::Session,
@@ -296,12 +297,13 @@ impl Extension for Hooks {
 
             if decision.verdict == Verdict::Ask {
                 // 钩子要确认：面板里问一次，拿不到答复（非交互 / Esc / 超时）一律按拒绝。
-                let answer = ask_prompt(
+                let answer = ask_prompt_with_kind(
                     format!("hooks: {reason}"),
                     vec![
                         SelectOption::new("allow  Run this call once"),
                         SelectOption::new("deny  Block this call"),
                     ],
+                    Some(DialogBlockedKind::Permission),
                     Some(std::time::Duration::from_secs(120)),
                 )
                 .await;

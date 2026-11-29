@@ -98,7 +98,12 @@ fn row_fg(status: TaskStatus) -> &'static str {
 fn select(menu: &mut MenuState, kind: MenuKind, title: String, options: Vec<SelectOption>) -> u64 {
     let id = extensions::next_ui_id();
     menu.pending = Some((id, kind));
-    extensions::request_ui(ExtensionUiRequest::Select { id, title, options });
+    extensions::request_ui(ExtensionUiRequest::Select {
+        id,
+        title,
+        options,
+        blocked_kind: None,
+    });
     id
 }
 
@@ -339,7 +344,10 @@ mod tests {
     /// 取走下一个 Select，保留逐项展示色（逐行配色断言用）。
     fn next_select_styled() -> (u64, String, Vec<SelectOption>) {
         while let Some(req) = extensions::take_pending_ui() {
-            if let ExtensionUiRequest::Select { id, title, options } = req {
+            if let ExtensionUiRequest::Select {
+                id, title, options, ..
+            } = req
+            {
                 return (id, title, options);
             }
         }

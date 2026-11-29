@@ -3,9 +3,9 @@
 > **来源**：pi 仓库 tag `v1.5.2` → `v1.7.0`（含 `[1.6.0]` / `[1.6.1]` / `[1.7.0]` 三段，末尾另记
 > `[Unreleased]`）各包 `packages/*/CHANGELOG.md`，逐条对照 prux 现码核对（引用点写了 `文件:行号`）。
 > prux 基线：pi **1.5.2**（上一份指南 `migrations/migration-v1.5.2.md` 已收口）。
-> 状态：第一节的 🔧 与 ⚠️ 条目、第二节的 2.4 / 2.5、第四节数据面已陆续移植（各条末尾的「本次已修」
-> 写明落点）；仍待处理的是 1.16 / 1.19 / 1.20、1.25 的 Windows 一半、1.26 的「链接可点」一半、
-> 4.5 的 Google strict，以及第二节其余新增能力（2.1–2.3、2.6、2.7 的 reasoningDrops 发提示点）。
+> 状态：第一节的 🔧 与 ⚠️ 条目（除 1.16 / 1.19 / 1.20 判定为不实现或已由 diagnostics 通道覆盖）、
+> 第二节的 2.1–2.7、第四节数据面已陆续移植（各条末尾的「本次已修」写明落点）；
+> 仍待处理的是 1.25 的 Windows 一半、1.26 的「链接可点」一半、4.5 的 Google strict。
 >
 > **收录规则**：只收录 ① prux 已实现功能的 bug 修复/行为变更 ② 1.5.2→1.7.0 区间内 pi 新增的能力。
 > prux 没有、且在本区间之前就已存在的 pi 能力（Bedrock、Radar/Radius、openai-codex、Codex CLI、
@@ -250,20 +250,17 @@ block 原因与 safety ratings；`xhigh` 曾报 `Unsupported Google thinking lev
 
 **建议**：字段与 `usage` 里的 `totalFromProvider` 一起加（与 chat 侧 1.5.2 迁移的 2.11 同口径）。
 
-#### 1.16 ⚠️ Copilot：改工具不让缓存失效、推理状态跨回合丢失
+#### 1.16 ❌ 明确不实现：Copilot 的改工具缓存失效与 `reasoning_opaque` 回传
 
-**pi 1.7.0 Fixed + Changed**（#12316、#12418）：Copilot 的 Claude 5.x 在改 effort、改工具时以消息形式
-告知模型（`supportsMidConvoEffort` / `supportsMidConvoToolChanges`），GPT-6 用 `configuration_update`，
-Claude 声明 5 分钟与 1 小时缓存生命周期以支持保温；openai-completions 上的 Copilot 模型把
-`reasoning_opaque` 存到 thinking block 随 `reasoning_text` 回传，曾回合间丢推理状态。
+**结论：不实现。** `supportsMidConvoToolChanges` 与 `reasoning_opaque` 都只在 GitHub Copilot 的
+Claude 5.x / GPT-6 上生效，prux 侧没有可验证的 Copilot 订阅环境：两项都无法用真实请求确认是否
+触发了上游要修的行为，改动只能靠猜。`supportsMidConvoEffort` 已在 `model_resolver.rs` /
+`anthropic.rs` 接好，目录侧 `promptCache.{short,long}` 保温（`src/core/cache_warmer.rs`）也已在，
+缺口只剩这两项，不影响非 Copilot provider。
 
-**prux 现状**：`supportsMidConvoEffort` 已接（`model_resolver.rs:909`、`anthropic.rs:945`）；
-`supportsMidConvoToolChanges` 只在 `assets/models/models.all.json:127` 出现，Rust 侧零引用；
-`src/core/cache_warmer.rs:90-116` 已按目录 `promptCache.{short,long}` 保温；`reasoning_opaque`
-回传无对应实现。
-
-**建议**：先接 `supportsMidConvoToolChanges`（沿用 1.5.2 的 mid-convo effort 那套插入点），
-`reasoning_opaque` 视作 thinking block 的附带字段另排期。
+**pi 1.7.0 Fixed + Changed**（#12316、#12418）：Copilot 的 Claude 5.x 在改工具时以消息形式告知模型
+（`supportsMidConvoToolChanges`），GPT-6 用 `configuration_update`；openai-completions 上的 Copilot
+模型把 `reasoning_opaque` 存到 thinking block 随 `reasoning_text` 回传，曾回合间丢推理状态。
 
 #### 1.17 ✅ 已满足的重试/角色细项
 
@@ -531,7 +528,7 @@ Klipper 等剪贴板管理器直接丢弃；现在固定 `text/plain`。
 - MCP 服务器把请求 id 回成字符串：`rmcp` 的 `matches_response_id` 已做数字↔字符串匹配（#12205）。
 - Streamable HTTP SSE 分很多 chunk 到达的二次复杂度：`sse-stream` 用 `unfinished_line` 线性累加，
   未复现（#12224）。
-- 扩展 `ctx.ui.select/confirm/input` 的 `blockedKind`：见 2.6（新增，尚缺）。
+- 扩展 `ctx.ui.select/confirm/input` 的 `blockedKind`：见 2.6（本次已做）。
 - 扩展组件 `render()` 破坏性变更、扩展 npm 依赖解析、`pi.events` handler 的 `console.error` 通道：
   结构性不适用（Rust 扩展无 JS 运行时、无 npm 包、无 `console`）。
 
@@ -550,6 +547,14 @@ pi 1.7.0 新增：终端设置 `OSC7577_TOKEN` 时，交互模式上报 `pi --se
 **建议**：与 `program_status.rs` 同层实现（查询/上报/清除 + 子进程环境清洗），退出提示顺带补上。
 收益是「终端重启后能接回会话」，成本低但需要终端配合实测。
 
+**本次已修**：新增 `src/modes/tui/program_resume.rs`——`take_token()` 在 `bootstrap` 最早期取走
+`OSC7577_TOKEN` 并从进程环境删除（子进程不再继承）；`ProgramResumeReporter` 按协议拼
+`ESC]7577;pid=…:time=…:argv=<base64,…>[:cwd=…]:mac=<sha256(body:token)>ESC\`，命令不可上报
+（相对路径 / 控制字符 / 超 2048 字节）时改发 `clear=1`；主循环每帧 `report_program_resume` 上报
+当前会话的恢复命令（去重），用户主动退出时清掉终端持有的命令（信号退出保留），退出后打印
+`To resume this session:` + shell 转义后的命令。启动限制参数由 `Args::resume_restrictions()` 采集，
+cwd 与进程当前目录不一致时整条不上报。
+
 #### 2.2 🆕 `--agent-dir <dir>`
 
 pi 1.7.0 新增命令行形式（环境变量 `PI_CODING_AGENT_DIR` 的对等物），并让 resume 命令带上它。
@@ -558,6 +563,11 @@ pi 1.7.0 新增命令行形式（环境变量 `PI_CODING_AGENT_DIR` 的对等物
 `src/cli/args.rs:110-127` 无对应参数。**建议**：加一个 clap 参数并写进同一处 agent_dir 解析；
 需与 2.1 的 resume 命令一起做才有意义。
 
+**本次已修**：`Args` 新增 `--agent-dir <DIR>`；`Args::apply_agent_dir_arg()` 在 `bootstrap` 最开头
+（早于扩展注册、`bin` 入 PATH、崩溃钩子）从原始 argv 扫描该参数，解析成绝对路径后写进
+`PRUX_AGENT_DIR`，`--` 之后的参数不参与；2.1 的 resume 命令在 agent 目录非默认时自动带上它
+（`settings_manager::uses_default_agent_dir()`）。
+
 #### 2.3 🆕 codemode 图片生成的 `{ aspectRatio, size }` 与图片计费字段
 
 pi 1.7.0：`models.generateImages()` 新增可选第三参数，OpenRouter 透传到 `image_config`；
@@ -565,6 +575,11 @@ pi 1.7.0：`models.generateImages()` 新增可选第三参数，OpenRouter 透�
 
 **prux 现状**：`src/extensions/codemode.rs:737` 只认 `input`，`src/core/provider/images.rs:134-160`
 的 `build_body` 无 `image_config`。
+
+**本次已修**：`models.generateImages()` 接受可选第三参数 `{ aspectRatio?, size? }`
+（`images_options_arg`：未知键直接报错、两个字段都必须是非空字符串、全空等同不传）；
+`ImageOptions` 贯通到 `provider::generate_images` 与 `ImageApiImpl::generate`，
+`build_body` 在非空时写入 `image_config: { aspect_ratio, image_size }`（字段名按 provider 约定）。
 
 #### 2.4 🆕 分类器 `responseId` 与上报金额
 
@@ -585,10 +600,22 @@ permission / question / login。
 `ExtensionUiRequest::Select`（`src/core/extensions/ui.rs:117-124`）没有 kind 字段，类型只能由宿主按
 `PanelKind` 推导（`app.rs:876-894`）。
 
+**本次已修**：core 侧新增 `DialogBlockedKind`（permission / question / login，默认 question），
+`Select` 多一个 `blocked_kind: Option<DialogBlockedKind>` 字段；`ask_prompt_with_kind()` 可直接声明，
+`ask_prompt()` 保持原义（等价于不声明）。TUI 把它落到 `PanelLayer::blocked_kind` 上，
+`program_status_blocked()` 对 `PanelKind::Custom` 优先用它、未声明时仍推导成 question；
+`permissions` 与 `hooks` 的门控对话框已声明为 `Permission`。
+
 #### 2.7 🆕 逐条转录提示的设置项
 
 见 1.23（`notices.*` 四项）。附带一条新提示：OpenAI 丢弃 reasoning item 时（如压缩后
 `prefix_mismatch`）要在转录里说明，且只在「比上一次丢得更多」时提示。
+
+**本次已修**：provider 侧统计本次请求丢掉的 reasoning / thinking 块数（跨模型回放签名失效、
+同模型无有效签名都算），挂到结果消息的 `diagnostics.droppedReasoning` 上（Responses 与 Anthropic
+各一份）；TUI 在 `message_end` 时按 `notices.reasoningDrops` 提示
+`Provider dropped N reasoning items from the request (details in session)`，
+且只在与上一条 assistant 的计数相比更大时提示——回放同一条历史不会重复刷同一句。
 
 #### 2.8 🆕 Radius 的图片/决策模型
 
@@ -612,7 +639,7 @@ pi 1.6.1 把 `createMcpResultSchema(outputSchema)` 与 `toMcpModelContent(server
 | 移除 `mapStopReasonString` 导出 / npm 包结构变动 | ❌ Rust 侧无对应导出 |
 | 删除依赖升级（`undici` 安全公告、`@google/genai` 3.6.1、`openai` 7.59.0） | ❌ 依赖面不同（prux 用自己的 provider 实现）；Google 侧只需 1.12 的 `XHIGH` 口径 |
 | `deepseek-v3.2` / `deepseek-v4-flash` 从 Qwen Token Plan Team 退役 | ⚠️ prux 目录里仍在，归第四节数据面 |
-| 下线模型（`gpt-5-chat-latest`、Groq 三个 ID、未文档化的 `mistral-medium-3.5`） | ⚠️ 前四个仍在 prux 目录，归第四节 |
+| 下线模型（`gpt-5-chat-latest`、Groq 三个 ID、未文档化的 `mistral-medium-3.5`） | ✅ prux 目录里已无这四条（见第四节 4） |
 
 ---
 

@@ -66,7 +66,7 @@ pub use estimate::{
     ContextUsageEstimate, calculate_context_tokens, estimate_context_tokens,
     estimate_request_tokens, estimate_tokens, usable_usage,
 };
-pub use images::{AssistantImages, ImageContent};
+pub use images::{AssistantImages, ImageContent, ImageOptions};
 pub use retry::DEFAULT_MAX_RETRIES;
 
 /// onPayload 钩子：provider 发送前检查/替换请求体。
@@ -1007,7 +1007,13 @@ pub async fn simple_completion(
 /// 都返回 `stop_reason == "error"` + `error_message` 的结果。
 /// 图片模型取自目录的 `type: image` 条目（如 openrouter 的 FLUX / gemini-image），
 /// 或扩展注册的 image 条目；可用 [`crate::core::model_resolver::find_model_of_type`] 按类型取到。
-pub async fn generate_images(model: &ModelConfig, input: &[ImageContent]) -> AssistantImages {
+///
+/// `options` 是 provider 侧的尺寸约束（`aspectRatio` / `size`）；空值时请求体不带 `image_config`。
+pub async fn generate_images(
+    model: &ModelConfig,
+    input: &[ImageContent],
+    options: &ImageOptions,
+) -> AssistantImages {
     if model.model_type != ModelType::Image {
         return images::error_result(
             model,
@@ -1021,10 +1027,10 @@ pub async fn generate_images(model: &ModelConfig, input: &[ImageContent]) -> Ass
     }
 
     let result = if let Some(implementation) = api_impls::image_impl(&model.api) {
-        implementation.generate(model, input).await
+        implementation.generate(model, input, options).await
     } else {
         match model.api.as_str() {
-            "openrouter-images" => images::generate_openrouter_images(model, input).await,
+            "openrouter-images" => images::generate_openrouter_images(model, input, options).await,
             other => Err(Error::msg(format!(
                 "provider {} does not support image generation (api: {})",
                 model.provider, other

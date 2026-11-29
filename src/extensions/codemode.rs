@@ -25,8 +25,8 @@ use crate::{
         model_resolver,
         model_resolver::ModelEntry,
         provider::{
-            self, AgentMessage, ClassifierContext, ImageContent, ModelConfig, ModelType, Usage,
-            usage::combine_usage,
+            self, AgentMessage, ClassifierContext, ImageContent, ImageOptions, ModelConfig,
+            ModelType, Usage, usage::combine_usage,
         },
         tools::{ToolError, ToolResult, ToolResultAttachment},
     },
@@ -488,11 +488,12 @@ impl Host {
     async fn generate_images(&self, args: &[Value]) -> Result<Value, String> {
         let model = resolve_model_call(MODELS_GENERATE_IMAGES, ModelType::Image, args.first())?;
         let input = images_context_arg(args.get(1))?;
+        let options = images_options_arg(args.get(2))?;
 
         let index = self.begin_model_call(MODELS_GENERATE_IMAGES, &model_ref(&model));
         let _permit = self.model_call_gate.acquire().await.ok();
         let started = Instant::now();
-        let result = provider::generate_images(&model, &input).await;
+        let result = provider::generate_images(&model, &input, &options).await;
 
         let images = result
             .output
@@ -771,6 +772,57 @@ fn images_context_arg(value: Option<&Value>) -> Result<Vec<ImageContent>, String
             })
         })
         .collect()
+}
+
+/// 校验 `models.generateImages()` 的可选第三参数（尺寸约束）。
+///
+/// 期望形状：`{ aspectRatio?, size? }`；两个字段都必须是非空字符串，未知键直接报错
+/// （对齐上游的 `checkImagesOptions`：写错的键不能被静默忽略）。缺省或两个字段都为空时
+/// 返回空 [`ImageOptions`]，请求体里不带 `image_config`。
+fn images_options_arg(value: Option<&Value>) -> Result<ImageOptions, String> {
+    const EXPECTED: &str = "{ aspectRatio?, size? }";
+    let fail = |problem: String| {
+        format!("{MODELS_GENERATE_IMAGES}() {problem}. Expected options: {EXPECTED}.")
+    };
+
+    let Some(value) = value.filter(|v| !v.is_null()) else {
+        return Ok(ImageOptions::default());
+    };
+    let Some(options) = value.as_object() else {
+        return Err(fail(format!(
+            "expects an options object as its third argument, got {}",
+            describe_script_value(Some(value))
+        )));
+    };
+
+    if let Some(unknown) = options
+        .keys()
+        .find(|key| !matches!(key.as_str(), "aspectRatio" | "size"))
+    {
+        return Err(fail(format!("does not accept options.{unknown}")));
+    }
+
+    let read = |key: &str| -> Result<Option<String>, String> {
+        let Some(raw) = options.get(key).filter(|v| !v.is_null()) else {
+            return Ok(None);
+        };
+        let text = raw
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| {
+                fail(format!(
+                    "options.{key} must be a non-empty string, got {}",
+                    describe_script_value(Some(raw))
+                ))
+            })?;
+        Ok(Some(text.to_string()))
+    };
+
+    Ok(ImageOptions {
+        aspect_ratio: read("aspectRatio")?,
+        size: read("size")?,
+    })
 }
 
 /// 目录条目 → 脚本可见的 `ModelInfo`（不含凭据：`ModelEntry` 本就不携带 headers）。
@@ -2023,6 +2075,43 @@ mod tests {
                 "{bad}: {err}"
             );
         }
+    }
+
+    /// `models.generateImages` 的可选第三参数：合法字段透传、未知键与非字符串都报错。
+    #[test]
+    fn images_options_accept_only_aspect_ratio_and_size() {
+        assert_eq!(images_options_arg(None).unwrap(), ImageOptions::default());
+        assert_eq!(
+            images_options_arg(Some(&json!(null))).unwrap(),
+            ImageOptions::default()
+        );
+
+        let options = images_options_arg(Some(&json!({
+            "aspectRatio": "  16:9 ",
+            "size": "2K",
+        })))
+        .unwrap();
+        assert_eq!(options.aspect_ratio.as_deref(), Some("16:9"));
+        assert_eq!(options.size.as_deref(), Some("2K"));
+
+        for bad in [
+            json!({ "aspectRatio": "  " }),
+            json!({ "size": 2 }),
+            json!({ "quality": "high" }),
+            json!("16:9"),
+        ] {
+            let err = images_options_arg(Some(&bad)).unwrap_err();
+            assert!(
+                err.starts_with("models.generateImages()")
+                    && err.contains("Expected options: { aspectRatio?, size? }"),
+                "{bad}: {err}"
+            );
+        }
+        assert!(
+            images_options_arg(Some(&json!({ "quality": "high" })))
+                .unwrap_err()
+                .contains("does not accept options.quality")
+        );
     }
 
     /// 目录查询：按类型过滤、条目字段形状、类型不匹配或未知名返回 null。

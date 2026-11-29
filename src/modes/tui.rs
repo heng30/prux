@@ -17,6 +17,7 @@ pub mod line_input;
 pub mod oauth_flow;
 pub mod overlay;
 pub mod panel;
+pub mod program_resume;
 pub mod program_status;
 pub mod render;
 pub mod session_selector;
@@ -44,7 +45,9 @@ use crate::{
     core::{
         self,
         agent_session::Agent,
-        auth, crash_log, model_refresh, project_trust,
+        auth, crash_log,
+        extensions::DialogBlockedKind,
+        model_refresh, project_trust,
         prompt_templates::{self, PromptTemplate},
         provider::AgentMessage,
         settings_manager, tools_manager,
@@ -267,6 +270,8 @@ pub async fn run_from_startup(startup: Startup) {
         no_themes,
         reload_ctx,
         verbose,
+        program_resume_token,
+        resume_restrictions,
         ..
     } = startup;
 
@@ -278,6 +283,8 @@ pub async fn run_from_startup(startup: Startup) {
         no_themes,
         reload_ctx,
         verbose,
+        program_resume_token,
+        resume_restrictions,
     )
     .await
     {
@@ -296,6 +303,8 @@ pub async fn run_interactive(
     no_themes: bool,
     reload_ctx: ReloadCtx,
     verbose: bool,
+    program_resume_token: Option<String>,
+    resume_restrictions: Vec<String>,
 ) -> Result<()> {
     // 终端配色查询（OSC 10/11/4）：必须在 `setup_terminal` 开启 raw 模式**之前**做——
     // 查询自身要临时开关 raw 模式，且要在 TUI 接管输入前把回复读掉。
@@ -348,6 +357,8 @@ pub async fn run_interactive(
         st.program_status = ProgramStatusReporter::new(program_status_supported);
         st.program_status
             .set_session_name(agent.session.as_ref().and_then(|s| s.name.clone()));
+        st.program_resume = program_resume::ProgramResumeReporter::new(program_resume_token);
+        st.resume_restrictions = resume_restrictions;
     }
 
     // agent actor：worker 独占 agent，UI 经命令通道发送指令、经闭包队列收状态更新
@@ -363,10 +374,13 @@ pub async fn run_interactive(
     // 启动时检测 tmux 键盘协议配置（extended-keys / csi-u），不符合则提示用户改 tmux.conf
     spawn_tmux_keyboard_check();
 
+    // 退出方式：用户主动退出要清掉终端持有的恢复命令；信号退出保留（那正是终端要用它的时候）。
+    let mut user_quit = false;
+
     loop {
         update_terminal_title(&shared);
         report_program_status(&shared);
-
+        report_program_resume(&shared);
         // 终端消失时安静退出（渲染写不进去），而非把 EIO 当崩溃报给用户
         match render_tick(&shared, &mut terminal) {
             Ok(()) => {}
@@ -398,6 +412,7 @@ pub async fn run_interactive(
                 match ev {
                     Some(Ok(ev)) => {
                         if process_key_action(&shared, handle_event(&shared, ev)) {
+                            user_quit = true;
                             break;
                         }
                     }
@@ -496,7 +511,27 @@ pub async fn run_interactive(
         _ = io::stdout().flush();
     }
 
+    // OSC 7577：用户主动退出则清掉终端持有的恢复命令（信号退出保留）。
+    let resume_line = {
+        let mut st = shared.borrow_mut();
+        if user_quit {
+            st.program_resume.clear();
+        }
+        let line = st.resume_shell_command();
+        let sequence = st.program_resume.take_pending();
+        (line, sequence)
+    };
+    if let Some(sequence) = resume_line.1 {
+        _ = io::stdout().write_all(sequence.as_bytes());
+        _ = io::stdout().flush();
+    }
+
     teardown_terminal(&mut terminal);
+
+    // 在正常屏幕下打印 resume 命令（单独一行，便于复制）。
+    if let Some(line) = resume_line.0 {
+        println!("To resume this session:\n{line}");
+    }
     Ok(())
 }
 
@@ -523,6 +558,52 @@ fn report_program_status(shared: &Rc<RefCell<App>>) {
         st.program_status.set_blocked(blocked);
         st.program_status.report();
         st.program_status.take_pending()
+    };
+
+    let Some(sequence) = sequence else {
+        return;
+    };
+
+    let mut stdout = io::stdout();
+    _ = stdout.write_all(sequence.as_bytes());
+    _ = stdout.flush();
+}
+
+/// OSC 7577：把当前会话的恢复命令上报给支持的终端（会话没落盘时上报清除）。
+///
+/// 每轮循环调用一次；与上次相同的命令被去重，因此不会重复写终端。
+/// 启动限制参数带相对路径时，只有会话 cwd 与进程 cwd 一致才能重放（否则会指向别处）。
+fn report_program_resume(shared: &Rc<RefCell<App>>) {
+    let sequence = {
+        let mut st = shared.borrow_mut();
+        if !st.program_resume.supported() {
+            return;
+        }
+
+        let command = st
+            .current_session_path
+            .clone()
+            .filter(|f| !f.is_empty())
+            .and_then(|file| {
+                let restrictions = &st.resume_restrictions;
+                let same_dir = st.cwd == crate::utils::paths::cwd().to_string_lossy();
+                if !restrictions.is_empty() && !same_dir {
+                    return None;
+                }
+                let extra_agent_dir = (!settings_manager::uses_default_agent_dir())
+                    .then(|| settings_manager::agent_dir().to_string_lossy().into_owned());
+                Some(program_resume::ResumeCommand {
+                    argv: program_resume::resume_args(
+                        &file,
+                        extra_agent_dir.as_deref(),
+                        restrictions,
+                    ),
+                    cwd: st.cwd.clone(),
+                })
+            });
+
+        st.program_resume.report(command);
+        st.program_resume.take_pending()
     };
 
     let Some(sequence) = sequence else {
@@ -1261,7 +1342,12 @@ fn maybe_handle_extension_ui(shared: &Rc<RefCell<App>>) {
 
     let mut st = shared.borrow_mut();
     match req {
-        core::extensions::ExtensionUiRequest::Select { id, title, options } => {
+        core::extensions::ExtensionUiRequest::Select {
+            id,
+            title,
+            options,
+            blocked_kind,
+        } => {
             let items: Vec<PanelItem> = options
                 .into_iter()
                 .map(|o| match o.fg {
@@ -1271,6 +1357,16 @@ fn maybe_handle_extension_ui(shared: &Rc<RefCell<App>>) {
                 .collect();
             st.panel.close();
             st.panel.open(PanelKind::Custom(id), title, items);
+
+            // 扩展声明的阻塞原因（等授权 / 等作答 / 等登录）优先于按面板类型推导
+            let kind = blocked_kind.map(|kind| match kind {
+                DialogBlockedKind::Permission => program_status::BlockedKind::Permission,
+                DialogBlockedKind::Question => program_status::BlockedKind::Question,
+                DialogBlockedKind::Login => program_status::BlockedKind::Auth,
+            });
+            if let Some(layer) = st.panel.layers.last_mut() {
+                layer.blocked_kind = kind;
+            }
         }
         core::extensions::ExtensionUiRequest::Status { text } => {
             st.set_status_msg(text);

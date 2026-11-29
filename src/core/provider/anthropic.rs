@@ -1517,6 +1517,50 @@ fn assemble_anthropic_blocks(
     content_blocks
 }
 
+/// 本次请求里被丢弃的 thinking 块数（跨模型回放签名失效，只能丢弃）。
+///
+/// 只在 `message_end` 时用于转录提示（`notices.reasoningDrops`），不参与请求构造。
+pub(crate) fn dropped_thinking_count(messages: &[AgentMessage], model: &ModelConfig) -> usize {
+    messages
+        .iter()
+        .map(|msg| {
+            if msg.role != "assistant"
+                || matches!(msg.stop_reason.as_deref(), Some("error") | Some("aborted"))
+            {
+                return 0;
+            }
+            let is_same_model = msg.model.as_deref() == Some(model.model_id.as_str())
+                && msg.provider.as_deref() == Some(model.provider.as_str())
+                && msg.api.as_deref() == Some(model.api.as_str());
+            if is_same_model {
+                return 0;
+            }
+            msg.content
+                .iter()
+                .filter(|block| matches!(block, ContentBlock::Thinking { .. }))
+                .count()
+        })
+        .sum()
+}
+
+/// 把本次请求丢掉的 thinking 块数挂到结果消息的 `diagnostics` 上（0 不挂）。
+pub(crate) fn attach_dropped_reasoning(
+    message: &mut AgentMessage,
+    messages: &[AgentMessage],
+    model: &ModelConfig,
+) {
+    let dropped = dropped_thinking_count(messages, model);
+    if dropped == 0 {
+        return;
+    }
+    let mut diagnostics = message.diagnostics.take().unwrap_or_else(|| json!({}));
+    if !diagnostics.is_object() {
+        diagnostics = json!({});
+    }
+    diagnostics["droppedReasoning"] = json!(dropped);
+    message.diagnostics = Some(diagnostics);
+}
+
 /// 把组装好的内容块、stop 原因/错误文案与 usage 打包为统一的 [`StreamResult`]。
 fn build_anthropic_result(
     content_blocks: Vec<ContentBlock>,
@@ -1848,6 +1892,8 @@ pub(crate) async fn stream(
     if !citations.is_empty() {
         result.message.citations = Some(citations);
     }
+
+    attach_dropped_reasoning(&mut result.message, messages, model);
 
     Ok(result)
 }

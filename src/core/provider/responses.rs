@@ -402,6 +402,61 @@ fn push_responses_tool_result(
     }));
 }
 
+/// 把本次请求丢掉的 reasoning 块数挂到结果消息的 `diagnostics` 上（0 不挂）。
+///
+/// TUI 的 `notices.reasoningDrops` 提示读这个字段；计数只增不减地反映「provider 扣下了多少推理」。
+pub(crate) fn attach_dropped_reasoning(
+    message: &mut AgentMessage,
+    messages: &[AgentMessage],
+    model: &ModelConfig,
+) {
+    let dropped = dropped_reasoning_count(messages, model);
+    if dropped == 0 {
+        return;
+    }
+    let mut diagnostics = message.diagnostics.take().unwrap_or_else(|| json!({}));
+    if !diagnostics.is_object() {
+        diagnostics = json!({});
+    }
+    diagnostics["droppedReasoning"] = json!(dropped);
+    message.diagnostics = Some(diagnostics);
+}
+
+/// 本次请求里被丢弃的 reasoning item 数：跨模型回放时签名失效，只能丢弃；
+/// 同模型但没有可解析签名的也发不出去。
+///
+/// 只在 `message_end` 时用于转录提示（`notices.reasoningDrops`），不参与请求构造。
+pub(crate) fn dropped_reasoning_count(messages: &[AgentMessage], model: &ModelConfig) -> usize {
+    messages
+        .iter()
+        .map(|msg| {
+            if msg.role != "assistant"
+                || matches!(msg.stop_reason.as_deref(), Some("error") | Some("aborted"))
+            {
+                return 0;
+            }
+            let is_same_model = msg.model.as_deref() == Some(model.model_id.as_str())
+                && msg.provider.as_deref() == Some(model.provider.as_str())
+                && msg.api.as_deref() == Some(model.api.as_str());
+            msg.content
+                .iter()
+                .filter(|block| match block {
+                    ContentBlock::Thinking {
+                        thinking_signature, ..
+                    } => {
+                        !is_same_model
+                            || thinking_signature
+                                .as_deref()
+                                .and_then(|sig| serde_json::from_str::<Value>(sig).ok())
+                                .is_none()
+                    }
+                    _ => false,
+                })
+                .count()
+        })
+        .sum()
+}
+
 /// 把整段对话历史转成 Responses 的 `input` 数组。
 ///
 /// 公共规则：图片降级（不支持视觉的模型）、tool call id 归一化 + toolResult 配对、
@@ -1953,7 +2008,9 @@ pub(crate) async fn stream(
     // 传输层字节流 → 事件处理
     let feed =
         stream.map(|chunk| chunk.map_err(|e| Error::msg(format!("stream read failed: {}", e))));
-    process_responses_feed(model, &mut on_event, feed).await
+    let mut result = process_responses_feed(model, &mut on_event, feed).await?;
+    attach_dropped_reasoning(&mut result.message, messages, model);
+    Ok(result)
 }
 
 #[cfg(test)]

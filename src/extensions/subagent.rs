@@ -1668,6 +1668,7 @@ fn open_select(kind: SelectKind, title: &str, options: Vec<String>) {
         id,
         title: title.to_string(),
         options: options.into_iter().map(SelectOption::new).collect(),
+        blocked_kind: None,
     });
 }
 

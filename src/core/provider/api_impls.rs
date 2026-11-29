@@ -18,7 +18,8 @@ use crate::{
     core::{
         extensions,
         provider::{
-            AssistantImages, ClassifierContext, ClassifierResult, ImageContent, ModelConfig,
+            AssistantImages, ClassifierContext, ClassifierResult, ImageContent, ImageOptions,
+            ModelConfig,
         },
         virtual_models::STANDALONE_OWNER,
     },
@@ -35,11 +36,12 @@ use std::{
 /// 返回 `Err` 由调用方转成 `stop_reason == "error"` 的结果；
 /// 需要「失败不抛错」的语义由 [`crate::core::provider::generate_images`] 保证。
 pub trait ImageApiImpl: Send + Sync {
-    /// 用 `model` 的协议/凭据发起一次图片生成请求。
+    /// 用 `model` 的协议/凭据发起一次图片生成请求；`options` 是尺寸约束，空值表示不约束。
     fn generate<'a>(
         &'a self,
         model: &'a ModelConfig,
         input: &'a [ImageContent],
+        options: &'a ImageOptions,
     ) -> BoxFuture<'a, Result<AssistantImages>>;
 }
 
@@ -180,6 +182,7 @@ mod tests {
             &'a self,
             model: &'a ModelConfig,
             _input: &'a [ImageContent],
+            _options: &'a ImageOptions,
         ) -> BoxFuture<'a, Result<AssistantImages>> {
             Box::pin(async move {
                 Ok(AssistantImages {
@@ -342,7 +345,11 @@ mod tests {
         // 条目自带的实现已按条目 `api` 登记，不必再写一遍
         assert!(image_impl("ext-images").is_some());
         assert!(classifier_impl("ext-classifier").is_some());
-        let result = tokio_test_block(provider::generate_images(&model, &[]));
+        let result = tokio_test_block(provider::generate_images(
+            &model,
+            &[],
+            &ImageOptions::default(),
+        ));
         assert_eq!(result.stop_reason, "stop", "{:?}", result.error_message);
         assert_eq!(
             result.output,
@@ -355,7 +362,11 @@ mod tests {
         set_extension_enabled(owner, false);
         assert!(image_impl("ext-images").is_none());
         assert!(classifier_impl("ext-classifier").is_none());
-        let result = tokio_test_block(provider::generate_images(&model, &[]));
+        let result = tokio_test_block(provider::generate_images(
+            &model,
+            &[],
+            &ImageOptions::default(),
+        ));
         assert_eq!(result.stop_reason, "error");
         assert!(
             result

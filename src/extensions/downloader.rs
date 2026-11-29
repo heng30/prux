@@ -301,6 +301,7 @@ fn confirm_panel_request(tool: &str, snap: &ToolSnapshot, id: u64) -> ExtensionU
             SelectOption::new(format!("download  {}", confirm_action_label(tool, snap))),
             SelectOption::new("cancel  Cancel"),
         ],
+        blocked_kind: None,
     }
 }
 
@@ -581,7 +582,9 @@ mod tests {
     #[test]
     fn confirm_panel_offers_download_and_cancel() {
         match confirm_panel_request("fd", &present_fd(), 7) {
-            ExtensionUiRequest::Select { id, title, options } => {
+            ExtensionUiRequest::Select {
+                id, title, options, ..
+            } => {
                 let options: Vec<String> = options.into_iter().map(|o| o.text).collect();
                 assert_eq!(id, 7);
                 assert_eq!(title, "fd already installed — re-download?");

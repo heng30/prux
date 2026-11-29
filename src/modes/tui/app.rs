@@ -14,6 +14,7 @@ use super::{
     handlers::RetryUi,
     overlay::OverlayState,
     panel::{Panel, PanelKind},
+    program_resume::{self, ProgramResumeReporter, ResumeCommand},
     program_status::{BlockedKind, BlockedStatus, ProgramStatusReporter},
     render::image::ImageRect,
     render::messages::{BlockId, CachedMsg, EditRenderData, ToolResultView},
@@ -22,7 +23,7 @@ use super::{
 use crate::{
     core::{
         cache_warmer::WarmStatus, model_scope::ScopedModel, prompt_templates::PromptTemplate,
-        provider::AgentMessage, session_manager::SessionRepairPlan,
+        provider::AgentMessage, session_manager::SessionRepairPlan, settings_manager,
         settings_manager::HISTORY_MAX_ENTRIES_DEFAULT, skills::Skill,
     },
     modes::tui::{
@@ -657,6 +658,10 @@ pub struct App {
     pub worker: WorkerHandle,
     /// OSC 7501 程序状态翻译器：把 agent 事件与当前面板翻译成终端状态上报。
     pub program_status: ProgramStatusReporter,
+    /// OSC 7577 恢复命令上报器（终端没给 token 时全部空转）。
+    pub program_resume: ProgramResumeReporter,
+    /// 启动时键入的限制/资源参数：恢复命令要原样带回，会话不能丢掉自己的限制。
+    pub resume_restrictions: Vec<String>,
     /// /resume、/session 会话选择器
     pub session_selector: SessionSelector,
     /// /settings 设置选择器
@@ -865,6 +870,30 @@ impl App {
         self.mouse.edge_dwell = 0;
     }
 
+    /// 当前会话的恢复命令；会话没有落盘文件、或限制参数与当前目录不匹配时为 None。
+    pub fn resume_command(&self) -> Option<ResumeCommand> {
+        let file = self
+            .current_session_path
+            .as_deref()
+            .filter(|f| !f.is_empty())?;
+        let restrictions = &self.resume_restrictions;
+        if !restrictions.is_empty() && self.cwd != utils::paths::cwd().to_string_lossy() {
+            return None;
+        }
+        let extra_agent_dir = (!settings_manager::uses_default_agent_dir())
+            .then(|| settings_manager::agent_dir().to_string_lossy().into_owned());
+        Some(ResumeCommand {
+            argv: program_resume::resume_args(file, extra_agent_dir.as_deref(), restrictions),
+            cwd: self.cwd.clone(),
+        })
+    }
+
+    /// 当前会话的恢复命令（shell 文本）；退出时打印供用户复制。
+    pub fn resume_shell_command(&self) -> Option<String> {
+        self.resume_command()
+            .map(|cmd| program_resume::format_shell_command(&cmd.argv))
+    }
+
     /// 当前是否有对话框在等用户（OSC 7501 的 `blocked` 状态）。
     ///
     /// 把**扩展覆盖层**、**扩展对话框**（`PanelKind::Custom`）、**登录流程**与**项目信任**
@@ -891,7 +920,7 @@ impl App {
             | PanelKind::LoginMethod
             | PanelKind::LoginKey
             | PanelKind::LoginOauth => BlockedKind::Auth,
-            PanelKind::Custom(_) => BlockedKind::Question,
+            PanelKind::Custom(_) => layer.blocked_kind.unwrap_or(BlockedKind::Question),
             PanelKind::ProjectTrust | PanelKind::ProjectTrustDialog => BlockedKind::Permission,
             _ => return None,
         };
@@ -1008,6 +1037,8 @@ impl App {
             pending_refresh: VecDeque::new(),
             worker: WorkerHandle::null(),
             program_status: ProgramStatusReporter::new(false),
+            program_resume: ProgramResumeReporter::disabled(),
+            resume_restrictions: Vec::new(),
             session_selector: SessionSelector::new(),
             settings_selector: SettingsSelector::new(),
             giff: None,
@@ -1296,6 +1327,34 @@ mod tests {
         let blocked = app.program_status_blocked().unwrap();
         assert_eq!(blocked.kind, BlockedKind::Permission);
         assert_eq!(blocked.message, "Trust project folder?");
+    }
+
+    /// 扩展声明的 `blockedKind` 覆盖按面板类型推导的默认值。
+    #[test]
+    fn extension_dialog_blocked_kind_overrides_the_default() {
+        let mut app = App::new();
+        app.panel.open(
+            PanelKind::Custom(7),
+            "Allow this tool?".to_string(),
+            Vec::new(),
+        );
+        // 未声明时按面板类型推导成 question
+        assert_eq!(
+            app.program_status_blocked().unwrap().kind,
+            BlockedKind::Question
+        );
+
+        app.panel.layers.last_mut().unwrap().blocked_kind = Some(BlockedKind::Permission);
+        assert_eq!(
+            app.program_status_blocked().unwrap().kind,
+            BlockedKind::Permission
+        );
+
+        app.panel.layers.last_mut().unwrap().blocked_kind = Some(BlockedKind::Auth);
+        assert_eq!(
+            app.program_status_blocked().unwrap().kind,
+            BlockedKind::Auth
+        );
     }
 
     /// 扩展覆盖层（`ctx.ui.custom()`）显示期间同样上报 blocked，标题取覆盖层标题。

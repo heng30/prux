@@ -284,7 +284,9 @@ fn spawn_ui_pump(inbox: mpsc::UnboundedSender<Inbound>) {
             tick.tick().await;
             while let Some(request) = extensions::take_pending_ui() {
                 match request {
-                    ExtensionUiRequest::Select { id, title, options } => {
+                    ExtensionUiRequest::Select {
+                        id, title, options, ..
+                    } => {
                         let choice = pick(&title, &options).await;
                         extensions::submit_ui_choice(id, choice);
                     }
