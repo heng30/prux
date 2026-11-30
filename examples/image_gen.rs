@@ -8,7 +8,7 @@
 
 use prux::core::{
     model_resolver::{find_model_of_type, list_models_of_type, model_config_from_entry},
-    provider::{ImageContent, ModelType, generate_images},
+    provider::{ImageContent, ImageOptions, ModelType, generate_images},
 };
 use std::path::PathBuf;
 
@@ -53,7 +53,12 @@ async fn main() -> anyhow::Result<()> {
     println!("  prompt: {prompt}");
 
     // 3. 一次性调用：失败不抛错，看 stop_reason
-    let result = generate_images(&model, &[ImageContent::Text { text: prompt }]).await;
+    let result = generate_images(
+        &model,
+        &[ImageContent::Text { text: prompt }],
+        &ImageOptions::default(),
+    )
+    .await;
     if result.stop_reason != "stop" {
         anyhow::bail!(
             "image generation failed: {}",
