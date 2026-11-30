@@ -278,6 +278,10 @@ async fn run_inner(
     })
     .to_string();
 
+    // job 以异常收尾时要在闭包外归类，故先留一份句柄
+    let cancel_g = cancel.clone();
+    let outputs_g = outputs.clone();
+
     ctx.async_with(async move |ctx| -> Result<ScriptOutcome, ScriptError> {
         // 沙箱级失败也要按「取消 / 超时 / 真沙箱错误」归类：中断处理器打断 JS 时，
         // 错误会以 `InternalError: interrupted` 的形式冒出来。
@@ -386,7 +390,17 @@ async fn run_inner(
         }
     })
     .await
-    .map_err(|e| sandbox_error(format!("codemode job failed: {e}")))?
+    // 中断处理器打断 JS 时 job 以异常收尾（`InternalError: interrupted`），同样要按取消/超时归类
+    .unwrap_or_else(|e| {
+        Ok(guard_failure(
+            &outputs_g,
+            &cancel_g,
+            start,
+            hard_limit,
+            sandbox_error(format!("codemode job failed: {e}")),
+            ErrorKind::Sandbox,
+        ))
+    })
 }
 
 /// 注入 `__call` / `__output` / `__done` 三个宿主函数。

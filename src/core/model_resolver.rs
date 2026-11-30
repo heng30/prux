@@ -1613,8 +1613,8 @@ mod tests {
                 .and_then(|v| v.as_deref()),
             Some("none")
         );
-        // mimo-v2.5：同样探测为 openai + 接受 reasoning_effort（无 off 映射，仍无法强制关闭）
-        let mimo = find_model("opencode-go", "mimo-v2.5").unwrap();
+        // mimo-v2.6-pro：同样探测为 openai + 接受 reasoning_effort（无 off 映射，仍无法强制关闭）
+        let mimo = find_model("opencode-go", "mimo-v2.6-pro").unwrap();
         assert_eq!(mimo.thinking_format, "openai");
         assert!(mimo.supports_reasoning_effort);
         assert!(mimo.thinking_level_map.is_none());
@@ -1622,9 +1622,9 @@ mod tests {
         let kimi = find_model("moonshotai", "kimi-k2.6").unwrap();
         assert_eq!(kimi.thinking_format, "deepseek");
         assert!(!kimi.supports_reasoning_effort);
-        // github-copilot openai-completions：目录显式 supportsReasoningEffort=false
-        let copilot = find_model("github-copilot", "kimi-k3").unwrap();
-        assert!(!copilot.supports_reasoning_effort);
+        // kimi-coding openai-completions：目录显式 supportsReasoningEffort=false，探测不得覆盖
+        let coding = find_model("kimi-coding", "kimi-for-coding-highspeed").unwrap();
+        assert!(!coding.supports_reasoning_effort);
     }
 
     #[test]
@@ -2105,7 +2105,7 @@ mod tests {
         assert_eq!(opus.input_limits.images.max_per_request, Some(600));
 
         // openai / google 的目录值
-        let gpt = find_model("openai", "gpt-4-turbo").unwrap();
+        let gpt = find_model("openai", "gpt-4o").unwrap();
         assert_eq!(gpt.input_limits.max_request_bytes, Some(536_870_912));
         assert_eq!(gpt.input_limits.images.max_per_request, Some(1500));
         let gemini = find_model("google", "gemini-3.1-pro-preview").unwrap();
