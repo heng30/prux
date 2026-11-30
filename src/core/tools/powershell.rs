@@ -229,6 +229,7 @@ pub async fn execute_powershell(
         timed_out,
         truncated,
         full_output_path: full,
+        full_output_error: collector.full_output_error.clone(),
         structured,
     }
 }

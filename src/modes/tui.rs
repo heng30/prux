@@ -104,6 +104,7 @@ static UI_TASK_TX: Mutex<Option<UnboundedSender<UiTask>>> = Mutex::new(None);
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// 由 SIGCONT 处理器置位、主循环心跳分支消费（`false` = 无恢复请求）。
+#[cfg(unix)]
 static RESUME_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// SIGTERM / SIGHUP 处理器：只置位 [`SHUTDOWN_REQUESTED`]。
@@ -156,11 +157,11 @@ fn install_shutdown_signal_handlers() {
 
 /// Windows 控制台事件处理器：只置位 [`SHUTDOWN_REQUESTED`]。
 ///
-/// Ctrl+Break、关闭控制台窗口、注销、关机都会走到这里；返回 `1`（TRUE）表示已处理，
+/// Ctrl+Break、关闭控制台窗口、注销、关机都会走到这里；返回 TRUE 表示已处理，
 /// 系统不再立即结束进程，交给主循环正常退出。Ctrl+C（`CTRL_C_EVENT`）不接管——
 /// TUI 里它是「中断当前回合」的快捷键。
 #[cfg(windows)]
-extern "system" fn request_console_shutdown(ctrl_type: u32) -> i32 {
+unsafe extern "system" fn request_console_shutdown(ctrl_type: u32) -> windows::core::BOOL {
     use windows::Win32::System::Console::{
         CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
     };
@@ -169,9 +170,9 @@ extern "system" fn request_console_shutdown(ctrl_type: u32) -> i32 {
         CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
     ) {
         SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
-        return 1;
+        return true.into();
     }
-    0
+    false.into()
 }
 
 /// Windows 无 SIGHUP / SIGTERM，改用 `SetConsoleCtrlHandler` 接控制台事件。
