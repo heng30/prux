@@ -186,6 +186,8 @@ pub struct SearchRouting {
 pub struct FetchSettings {
     /// 取正文超时秒数（覆盖顶层 `timeout`）
     pub timeout: Option<u64>,
+    /// 交给模型抽取前的正文字符上限（默认 100000）
+    pub max_output_chars: Option<usize>,
 }
 
 /// 工具开关：`{ "tools": { "webSearch": { "enabled": false } } }`
@@ -403,6 +405,15 @@ pub fn http_timeout(config: &Config) -> Duration {
         .filter(|n| *n > 0)
         .unwrap_or(30);
     Duration::from_secs(secs)
+}
+
+/// 交给模型抽取前的正文字符上限（`fetch.maxOutputChars`，默认 100000）。
+pub fn max_output_chars(config: &Config) -> usize {
+    config
+        .fetch
+        .max_output_chars
+        .filter(|n| *n > 0)
+        .unwrap_or(100_000)
 }
 
 #[cfg(test)]

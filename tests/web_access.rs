@@ -131,15 +131,17 @@ fn fetch_content_rejects_unsupported_and_missing_url() {
     let ext = WebAccess;
     let ctx = exec_ctx();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    // frames / forceClone / auth 仍未移植，必须显式报错而不是静默降级。
-    let err = runtime
-        .block_on(ext.execute_tool_async(
-            "fetch_content".to_string(),
-            serde_json::json!({ "url": "https://example.com", "frames": 3 }),
-            ctx.clone(),
-        ))
-        .unwrap_err();
-    assert!(err.0.contains("frames"), "{}", err.0);
+    // frames / forceClone / auth / timestamp 仍未移植，必须显式报错而不是静默降级。
+    for key in ["frames", "forceClone", "auth", "timestamp"] {
+        let err = runtime
+            .block_on(ext.execute_tool_async(
+                "fetch_content".to_string(),
+                serde_json::json!({ "url": "https://example.com", key: true }),
+                ctx.clone(),
+            ))
+            .unwrap_err();
+        assert!(err.0.contains(key), "{key}: {}", err.0);
+    }
     let err = runtime
         .block_on(ext.execute_tool_async("fetch_content".to_string(), serde_json::json!({}), ctx))
         .unwrap_err();

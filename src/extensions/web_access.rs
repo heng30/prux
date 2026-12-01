@@ -3,26 +3,31 @@
 //! 提供联网能力：
 //! - `web_search`：多 provider 聚合搜索（tavily/brave/exa/jina/searxng/duckduckgo/serper/perplexity）；
 //! - `fetch_content`：URL 抓取（`readable` HTML→markdown / `raw` 原文），带 SSRF 防护；
+//!   给 `prompt` 时用当前会话模型把正文按该 prompt 抽成答案，文档站直出正文不跑模型；
 //! - `get_search_content`：按 `responseId` 取回搜索结果或抓取正文的切片，支持 `findText` 检索。
 //!
 //! 配置在 `agent_dir()/extensions/web-search.json`（键名与上游一致，见 [`config`]）。
 
 mod config;
 mod fetch;
+mod preapproved;
 mod search;
 mod store;
 
 use super::util::default_user_agent;
 use crate::{
     core::{
+        auth,
         extensions::{
             Extension, ExtensionMode, ExtensionTool, ForkProjectInfo, ToolAnnotations, ToolExecCtx,
             ToolExposure,
         },
-        provider::AgentMessage,
+        model_resolver,
+        provider::{self, AgentMessage},
+        session_manager::Session,
         tools::{ToolError, ToolResult},
     },
-    extensions::{EXTENSION_FACTORIES, ExtensionFactory, PRIORITY_WEB_ACCESS},
+    extensions::{EXTENSION_FACTORIES, ExtensionFactory, PRIORITY_WEB_ACCESS, util::split_model},
     utils::find::{FindMode, FindResult, find_content},
 };
 use config::{FeatureTool, LoadedConfig, max_inline_content_chars};
@@ -30,7 +35,7 @@ use fetch::{FetchMode, FetchOptions, FetchedContent};
 use futures_util::{StreamExt, future::BoxFuture};
 use search::{ProviderSelection, SearchOptions, SearchResult};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use store::{QueryResultData, StoredData};
 
 /// 扩展名
@@ -51,12 +56,34 @@ pub const CONTEXT_CHARS: usize = 400;
 /// 内容检索生成文本的总长度上限（字符数），超出则截断
 pub const MAX_OUTPUT_CHARS: usize = 20_000;
 
+/// 交给模型抽取前的正文字符上限（对齐上游 `MAX_MARKDOWN_LENGTH`）。
+const MAX_MARKDOWN_CHARS: usize = 100_000;
+
+/// 二次模型抽取的系统提示。
+const SECONDARY_SYSTEM: &str = "You answer questions about a single web page. Use only the page
+content provided; when the page does not contain the answer, say so plainly instead of guessing.";
+
 /// 注册进扩展工厂分布切片的 web-access 扩展构造器。
 #[linkme::distributed_slice(EXTENSION_FACTORIES)]
 static WEB_ACCESS_FACTORY: ExtensionFactory = ExtensionFactory {
     priority: PRIORITY_WEB_ACCESS,
     make: || -> Arc<dyn Extension> { Arc::new(WebAccess) },
 };
+
+/// 会话 id 槽：一次性请求要带上它做路由与提示缓存亲和。
+fn session_slot() -> &'static Mutex<Option<String>> {
+    /// 当前会话 id 的进程级单例。
+    static S: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(None))
+}
+
+/// 读会话 id（`None` = 还不知道，调用方按「没有会话身份」处理）。
+fn session_id() -> Option<String> {
+    session_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
 
 /// web-access 扩展主体
 pub struct WebAccess;
@@ -126,6 +153,17 @@ impl Extension for WebAccess {
     /// 旧的 responseId 不该再取回上一个会话的内容，直接清空存储。
     fn on_session_switched(&self, _session_path: Option<&str>, _messages: &[AgentMessage]) {
         store::clear();
+    }
+
+    /// 会话建立：记住会话 id，二次模型抽取要带上它。
+    fn on_session_start(&self, _cwd: &str, _messages: &[AgentMessage], session: Option<&Session>) {
+        *session_slot().lock().unwrap_or_else(|e| e.into_inner()) =
+            session.map(|s| s.session_id.clone());
+    }
+
+    /// 会话 id 已知时刻（`/new` 尚未落盘也有）。
+    fn on_session_id(&self, session_id: &str) {
+        *session_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(session_id.to_string());
     }
 
     /// 按工具名分发到对应的执行函数（搜索 / 抓取 / 回读）；
@@ -222,7 +260,7 @@ fn fetch_content_tool() -> ExtensionTool {
         annotations: ToolAnnotations::default(),
         output_schema: None,
         name: TOOL_FETCH_CONTENT.to_string(),
-        description: "Fetch URL(s) and extract readable content as markdown. Use mode \"raw\" for exact textual HTTP response bodies. Content is sliced to maxInlineContentChars and stored under a responseId for get_search_content.".to_string(),
+        description: "Fetch URL(s) and extract readable content as markdown. Use mode \"raw\" for exact textual HTTP response bodies. Content is sliced to maxInlineContentChars and stored under a responseId for get_search_content. Pass `prompt` to have the current model answer that question from the page instead of returning the whole body; documented hosts return clean markdown directly without a model call.".to_string(),
         label: Some("Fetch Content".to_string()),
         parameters: json!({
             "type": "object",
@@ -232,6 +270,14 @@ fn fetch_content_tool() -> ExtensionTool {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "Multiple URLs (parallel)"
+                },
+                "prompt": {
+                    "type": "string",
+                    "description": "Question to answer from the page content. When given, the current model extracts the answer instead of returning the full body. Not allowed with mode \"raw\"."
+                },
+                "answerModel": {
+                    "type": "string",
+                    "description": "Model used to answer `prompt`, as `provider/model`. Defaults to the model the current session is using."
                 },
                 "mode": {
                     "type": "string",
@@ -244,7 +290,7 @@ fn fetch_content_tool() -> ExtensionTool {
                 }
             }
         }),
-        snippet: "Use to fetch readable or raw URL content into markdown/text.".to_string(),
+        snippet: "Use to fetch readable or raw URL content into markdown/text; pass prompt to extract an answer.".to_string(),
         prompt_guidelines: Vec::new(),
         constrained_sampling: false,
         render_shell: None,
@@ -542,8 +588,11 @@ fn normalize_query_list(queries: &[String]) -> Vec<String> {
 }
 
 /// 执行 `fetch_content`：最多 3 路并发抓取 `url`/`urls`，结果存入 store 并返回 responseId。
-/// 单 URL 返回正文首片并附续读提示，多 URL 返回概览；`prompt`/`frames`/`auth` 等
-/// 未移植参数、非法 mode 或无 URL 时返回 `Err`。
+/// 单 URL 返回正文首片并附续读提示，多 URL 返回概览。
+///
+/// 给 `prompt` 时用当前会话模型把正文按该 prompt 抽成答案；命中文档站白名单
+/// 且正文本身是 markdown 时直出（省一次模型调用）。`frames`/`auth`/`forceClone`
+/// 仍未移植，显式报错而不静默降级。
 async fn run_fetch_content(args: &Value, ctx: &ToolExecCtx) -> Result<ToolResult, ToolError> {
     let loaded = config::load();
     if let Some(error) = &loaded.error {
@@ -551,14 +600,7 @@ async fn run_fetch_content(args: &Value, ctx: &ToolExecCtx) -> Result<ToolResult
     }
 
     // 未移植能力：显式报错，避免静默降级
-    for key in [
-        "prompt",
-        "timestamp",
-        "frames",
-        "answerModel",
-        "forceClone",
-        "auth",
-    ] {
+    for key in ["frames", "forceClone", "auth", "timestamp"] {
         if args.get(key).map(|v| !v.is_null()).unwrap_or(false) {
             return Err(ToolError(format!(
                 "fetch_content parameter \"{key}\" is not supported yet in this port"
@@ -582,8 +624,15 @@ async fn run_fetch_content(args: &Value, ctx: &ToolExecCtx) -> Result<ToolResult
         ));
     }
 
+    let prompt = args
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string);
+
     if mode == FetchMode::Raw {
-        for key in ["prompt", "timestamp", "frames"] {
+        for key in ["prompt", "frames"] {
             if args.get(key).map(|v| !v.is_null()).unwrap_or(false) {
                 return Err(ToolError(format!(
                     "Error: mode raw cannot be combined with {key}."
@@ -602,6 +651,26 @@ async fn run_fetch_content(args: &Value, ctx: &ToolExecCtx) -> Result<ToolResult
     let fetched = fetch_many(&url_list, &options, 3).await;
     let response_id = store::store_fetch(fetched.clone());
     let max_inline = max_inline_content_chars(&loaded.config);
+
+    // 给了 `prompt` 就把正文换成答案（store 里仍旧存原页面，`get_search_content` 照样能翻全文）。
+    if let Some(prompt) = prompt.as_deref() {
+        let answer_model = args
+            .get("answerModel")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|m| !m.is_empty());
+        return fetch_with_prompt(
+            &url_list,
+            &fetched,
+            prompt,
+            answer_model,
+            &response_id,
+            ctx,
+            config::max_output_chars(&loaded.config),
+            mode,
+        )
+        .await;
+    }
 
     if url_list.len() == 1 {
         let result = &fetched[0];
@@ -756,6 +825,142 @@ async fn fetch_many(
         .buffered(concurrency.max(1))
         .collect()
         .await
+}
+
+/// 按 `prompt` 把抓到的正文抽成答案。
+///
+/// 每个 URL 单独判定：命中文档站白名单且正文本身像 markdown 时直出正文（省一次模型
+/// 调用）；其余走当前会话模型。失败不拖垮整批——那个 URL 退回正文切片并附说明。
+async fn fetch_with_prompt(
+    url_list: &[String],
+    fetched: &[FetchedContent],
+    prompt: &str,
+    answer_model: Option<&str>,
+    response_id: &str,
+    ctx: &ToolExecCtx,
+    max_output_chars: usize,
+    mode: FetchMode,
+) -> Result<ToolResult, ToolError> {
+    let model = resolve_answer_model(ctx, answer_model).await;
+    let mut answers: Vec<String> = Vec::with_capacity(fetched.len());
+    let mut extracted = 0usize;
+
+    for item in fetched {
+        if let Some(error) = &item.error {
+            answers.push(format!("Error: {error}"));
+            continue;
+        }
+        if is_markdown_body(item) && preapproved::is_preapproved(&item.url) {
+            answers.push(item.content.clone());
+            continue;
+        }
+        match &model {
+            Ok(model) => {
+                match apply_prompt_to_markdown(model, prompt, &item.content, max_output_chars).await
+                {
+                    Ok(answer) => {
+                        extracted += 1;
+                        answers.push(answer);
+                    }
+                    Err(error) => answers.push(format!(
+                        "{error}\n\n---\nRaw content of {}:\n\n{}",
+                        item.url, item.content
+                    )),
+                }
+            }
+            Err(error) => answers.push(format!(
+                "{error}\n\n---\nRaw content of {}:\n\n{}",
+                item.url, item.content
+            )),
+        }
+    }
+
+    let mut output = String::new();
+    if answers.len() == 1 {
+        output.push_str(&answers[0]);
+    } else {
+        for (index, (item, answer)) in fetched.iter().zip(&answers).enumerate() {
+            output.push_str(&format!("## {}\n\n{answer}\n\n", item.url));
+            // 多 URL 时提示还能按序号取回全文
+            if index + 1 == fetched.len() {
+                output.push_str(&format!(
+                    "---\nUse {TOOL_GET_SEARCH_CONTENT}({{ responseId: \"{response_id}\", urlIndex: 0 }}) to retrieve the full page content."
+                ));
+            }
+        }
+    }
+
+    Ok(ToolResult {
+        text: output,
+        details: Some(json!({
+            "urls": url_list,
+            "urlCount": url_list.len(),
+            "successful": fetched.iter().filter(|f| f.error.is_none()).count(),
+            "extracted": extracted,
+            "responseId": response_id,
+            "mode": mode.as_str(),
+        })),
+        ..Default::default()
+    })
+}
+
+/// 解析本次抽取用的模型：`answerModel`（`provider/model`）优先，否则用当前会话正在跑的
+/// 模型（`ctx.parent_model`）。
+///
+/// 没选模型或凭据失效时返回面向用户的错误文本，调用方退回正文。
+async fn resolve_answer_model(
+    ctx: &ToolExecCtx,
+    override_model: Option<&str>,
+) -> Result<provider::ModelConfig, String> {
+    let raw = override_model.or(ctx.parent_model.as_deref());
+    let Some((provider_id, model_id)) = raw.and_then(split_model) else {
+        return Err(
+            "No model available to extract with: pick one first with `/model`, or pass answerModel as \
+             `provider/model`."
+                .to_string(),
+        );
+    };
+    auth::ensure_oauth_valid(&provider_id)
+        .await
+        .map_err(|err| format!("Model credentials are not usable: {err}"))?;
+    model_resolver::configured_model(&provider_id, &model_id, None, session_id())
+        .map_err(|err| format!("Could not resolve {provider_id}/{model_id}: {err}"))
+}
+
+/// 正文是否本身就是 markdown（文档站直出的前提）。
+fn is_markdown_body(item: &FetchedContent) -> bool {
+    item.mime_type
+        .as_deref()
+        .map(|mime| mime.to_ascii_lowercase().contains("markdown"))
+        .unwrap_or(false)
+        && item.content.chars().count() < MAX_MARKDOWN_CHARS
+}
+
+/// 用模型把正文按 `prompt` 抽成答案。
+async fn apply_prompt_to_markdown(
+    model: &provider::ModelConfig,
+    prompt: &str,
+    markdown: &str,
+    max_output_chars: usize,
+) -> Result<String, String> {
+    let truncated = truncate_markdown(markdown, max_output_chars.min(MAX_MARKDOWN_CHARS));
+    let user_prompt = format!(
+        "Web page content:\n---\n{truncated}\n---\n\n{prompt}\n\nProvide a concise response based only on the content above. Use quotation marks for exact language from the page; paraphrase everything else."
+    );
+    let max_tokens = model.max_tokens.filter(|m| *m > 0).unwrap_or(4096);
+    provider::simple_completion(model, SECONDARY_SYSTEM, &user_prompt, Some(max_tokens))
+        .await
+        .map(|(text, _usage)| text.trim().to_string())
+        .map_err(|err| format!("Prompt extraction failed: {err}"))
+}
+
+/// 按字符数截断正文并附一行截断标记。
+fn truncate_markdown(markdown: &str, max_chars: usize) -> String {
+    if markdown.chars().count() <= max_chars {
+        return markdown.to_string();
+    }
+    let truncated: String = markdown.chars().take(max_chars).collect();
+    format!("{truncated}\n\n[Content truncated due to length...]")
 }
 
 /// 按字符数截断后的一段内容，附带结束偏移与行/字节统计。
@@ -1148,17 +1353,32 @@ mod tests {
             script_call: false,
         };
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let err = runtime
-            .block_on(run_fetch_content(
-                &json!({ "url": "https://example.com", "prompt": "hi" }),
-                &ctx,
-            ))
-            .unwrap_err();
-        assert!(err.0.contains("prompt"), "{}", err.0);
+        // frames / forceClone / auth 仍未移植，必须显式报错而不是静默降级。
+        for key in ["frames", "forceClone", "auth"] {
+            let err = runtime
+                .block_on(run_fetch_content(
+                    &json!({ "url": "https://example.com", key: true }),
+                    &ctx,
+                ))
+                .unwrap_err();
+            assert!(err.0.contains(key), "{key}: {}", err.0);
+        }
         let err = runtime
             .block_on(run_fetch_content(&json!({ "urls": [] }), &ctx))
             .unwrap_err();
         assert!(err.0.contains("No URL"), "{}", err.0);
+        // raw 模式不能带 prompt
+        let err = runtime
+            .block_on(run_fetch_content(
+                &json!({ "url": "https://example.com", "mode": "raw", "prompt": "hi" }),
+                &ctx,
+            ))
+            .unwrap_err();
+        assert!(
+            err.0.contains("cannot be combined with prompt"),
+            "{}",
+            err.0
+        );
     }
 
     #[test]

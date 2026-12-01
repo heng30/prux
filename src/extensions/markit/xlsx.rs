@@ -143,7 +143,8 @@ mod tests {
             Cell::new((0, 1), Data::String("qty".to_string())),
             Cell::new((1, 0), Data::String("a|b".to_string())),
             Cell::new((1, 1), Data::Float(2.0)),
-        ]);
+        ])
+        .expect("四单元格不该超上限");
 
         let text = render_sheet("Sheet1", &range).expect("应有内容");
         assert!(text.starts_with("## Sheet: Sheet1"), "{text}");
@@ -163,7 +164,8 @@ mod tests {
         let range = Range::from_sparse(vec![
             Cell::new((0, 0), Data::Int(1)),
             Cell::new((5, 0), Data::Int(9)),
-        ]);
+        ])
+        .expect("两个单元格不该超上限");
         let text = render_sheet("Rows", &range).expect("应有内容");
         // 中间空行原样保留（用空单元格），最后一行是 9，没有多余的空表行
         assert!(text.lines().last().unwrap().contains(" 9 |"), "{text}");
