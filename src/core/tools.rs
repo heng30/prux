@@ -1,7 +1,7 @@
 //! 内置工具系统。 分层（工具三层设计）：
 //!
 //! - [`index`] 定义 `ToolDef`（描述层，只告诉模型工具长什么样）与注册表；
-//! - `read` / `write` / `edit` / `bash` / `grep` / `find` / `ls`（以及 Windows 上的 `powershell`）是实现层；
+//! - `read` / `write` / `edit` / `patch` / `bash` / `grep` / `find` / `ls`（以及 Windows 上的 `powershell`）是实现层；
 //! - 执行统一返回 [`ToolResult`] / [`ToolError`]，错误被编码为消息，不打断 Agent 循环。
 
 mod bash;
@@ -10,6 +10,7 @@ mod find;
 mod grep;
 mod ls;
 mod operations;
+mod patch;
 mod read;
 mod write;
 
@@ -32,6 +33,7 @@ pub use index::{
 };
 pub use ls::execute_ls;
 pub use operations::{DefaultToolOperations, ToolOperations, ToolStat};
+pub use patch::{execute_patch, patch_paths};
 pub use read::{ReadImageOptions, execute_read, execute_read_with_options, format_line_range};
 pub use write::execute_write;
 

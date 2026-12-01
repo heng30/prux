@@ -18,7 +18,10 @@
 //! 以及快照里记 `existed`——本来不存在的文件还原 = 删掉，而不是留一个空文件。
 //! 条目超过 [`MAX_ENTRIES`] 时最老的一批（含备份文件）被惰性清掉。
 
-use crate::{core::settings_manager::agent_dir, utils::paths::absolutize};
+use crate::{
+    core::{settings_manager::agent_dir, tools::patch_paths},
+    utils::paths::absolutize,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -30,7 +33,7 @@ use std::{
 };
 
 /// 会写盘的内置工具：只有它们需要在执行前拍快照。
-const WRITE_TOOLS: &[&str] = &["edit", "write"];
+const WRITE_TOOLS: &[&str] = &["edit", "patch", "write"];
 
 /// 条目总数上限；超过后清掉最老的 [`PRUNE_RATIO`] 那一批。
 const MAX_ENTRIES: usize = 500;
@@ -129,19 +132,33 @@ pub(super) fn start_turn() {
     st.turn = st.turn.saturating_add(1);
 }
 
-/// 工具执行前快照目标文件；只认 `edit` / `write`，其余工具直接返回。
+/// 工具执行前快照目标文件；只认 [`WRITE_TOOLS`]，其余工具直接返回。
 ///
+/// `patch` 没有 `path` 参数，目标路径要从 diff 文本里取（一条补丁可能改多个文件）。
 /// 同一回合里同一文件只拍第一张（那才是回合开始前的状态），后续改动不再覆盖。
 pub(super) fn snapshot(tool: &str, args: &Value) {
     if !WRITE_TOOLS.contains(&tool) {
         return;
     }
-    let Some(raw) = args.get("path").and_then(Value::as_str) else {
-        return;
+    let targets: Vec<String> = if tool == "patch" {
+        args.get("patch")
+            .and_then(Value::as_str)
+            .map(patch_paths)
+            .unwrap_or_default()
+    } else {
+        args.get("path")
+            .and_then(Value::as_str)
+            .map(|path| vec![path.to_string()])
+            .unwrap_or_default()
     };
+    if targets.is_empty() {
+        return;
+    }
     let mut st = state();
-    let path = absolutize(raw, &st.cwd);
-    capture(&mut st, &path, false);
+    for raw in targets {
+        let path = absolutize(&raw, &st.cwd);
+        capture(&mut st, &path, false);
+    }
 }
 
 /// 给 `path` 拍一张快照并追加进条目表；`force` 为真时无视「本回合已拍过」。

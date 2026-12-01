@@ -17,6 +17,7 @@ pub mod banner;
 pub mod browser;
 pub mod cache_usage;
 pub mod cache_watch;
+pub mod channels;
 pub mod codemode;
 pub mod computer;
 pub mod debug;
@@ -61,6 +62,7 @@ pub mod skills;
 pub mod ssh_remote;
 pub mod subagent;
 pub mod tasks;
+pub mod terminal;
 pub mod tool_search;
 pub mod update_check;
 pub mod usage;
@@ -202,6 +204,10 @@ pub const PRIORITY_ROLLBACK: u32 = 35;
 pub const PRIORITY_SHAKE: u32 = 34;
 /// rpc JSONL 服务端（`prux rpc` 子命令）扩展的注册优先级。
 pub const PRIORITY_RPC: u32 = 33;
+/// terminal 持久 PTY 终端扩展的注册优先级。
+pub const PRIORITY_TERMINAL: u32 = 32;
+/// channels Telegram 桥扩展的注册优先级。
+pub const PRIORITY_CHANNELS: u32 = 31;
 /// tool_search 延迟工具检索扩展的注册优先级。
 pub const PRIORITY_BANNER: u32 = 20;
 /// bouncyballs-banner 启动横幅扩展的注册优先级：比静态版小一档，后注册故默认生效。

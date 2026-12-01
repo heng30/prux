@@ -20,7 +20,7 @@ use crate::{
         extensions,
         provider::{AgentMessage, ContentBlock},
         skills::{self, SkillBlock},
-        tools,
+        tools::{self, patch_paths},
     },
     modes::tui::{
         app::{MsgLevel, SysMsg, SysSpan, sys_spans_text},
@@ -1877,6 +1877,20 @@ fn tool_call_header(
 
     if name == "mcp" {
         return mcp_call_header(args, title, muted, inner, expanded);
+    }
+
+    // patch 的实参是一整段 diff，不能当键值对铺开：头部只报目标文件数。
+    if name == "patch" {
+        let files = args
+            .get("patch")
+            .and_then(|v| v.as_str())
+            .map(patch_paths)
+            .unwrap_or_default();
+        let mut spans = vec![Span::styled(name.to_string(), *title)];
+        if !files.is_empty() {
+            spans.push(Span::raw(format!(" {}", files.join(" "))));
+        }
+        return soft_wrap_spans(spans, inner);
     }
 
     if !CUSTOM_CALL_HEADER_TOOLS.contains(&name) {

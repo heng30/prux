@@ -20,7 +20,9 @@ const BUILTIN_CONSTRAINED_SAMPLING: bool = true;
 
 /// 跨平台内置工具名（各平台均编译；`bash` 在 Windows 上也存在，只是要 settings `shellPath`
 /// 指向可用的 sh 解释器才能跑，见 `tools::bash`）。
-const BASE_TOOL_NAMES: [&str; 7] = ["read", "bash", "edit", "write", "grep", "find", "ls"];
+const BASE_TOOL_NAMES: [&str; 8] = [
+    "read", "bash", "edit", "write", "patch", "grep", "find", "ls",
+];
 
 /// Windows 专有内置工具名（其它平台连实现带定义都不编译）。
 #[cfg(windows)]
@@ -108,6 +110,7 @@ pub fn tool_description(name: &str) -> &'static str {
         "read" => "Read files and images",
         "bash" => "Run shell commands",
         "edit" => "Apply targeted edits to files",
+        "patch" => "Apply a unified diff across files",
         "write" => "Create or overwrite files",
         "grep" => "Search file contents",
         "find" => "Find files by name or glob",
@@ -348,6 +351,7 @@ pub fn tool_defs(names: &[String]) -> Vec<ToolDef> {
             "read" => defs.push(read_def()),
             "write" => defs.push(write_def()),
             "edit" => defs.push(edit_def()),
+            "patch" => defs.push(patch_def()),
             "bash" => defs.push(bash_def()),
             "grep" => defs.push(grep_def()),
             "find" => defs.push(find_def()),
@@ -450,6 +454,40 @@ fn edit_def() -> ToolDef {
     execution_mode: None,
     prepare_arguments: Some(super::edit::normalize_edit_args),
     output_schema: None,
+    }
+}
+
+/// 内置 `patch` 工具定义：参数 patch（unified diff 文本），跨文件应用。
+fn patch_def() -> ToolDef {
+    ToolDef {
+        name: "patch",
+        label: None,
+        prompt_guidelines: Vec::new(),
+        constrained_sampling: BUILTIN_CONSTRAINED_SAMPLING,
+        render_shell: None,
+        description: concat!(
+            "Apply a unified diff across one or more files.\n\n",
+            "When NOT to use:\n",
+            "- Single small replacement → `edit`\n",
+            "- New file creation → `write`\n\n",
+            "Tips:\n",
+            "- One diff can touch multiple files; per-file failures roll back only that file, others still apply\n",
+            "- Format: `--- ` / `+++ ` headers + `@@` hunk markers (`a/`/`b/` prefixes stripped). New file: `--- /dev/null`. Deletion: `+++ /dev/null`\n",
+            "- Context lines must match the current file exactly (re-`read` first if unsure)"
+        )
+        .to_string(),
+        snippet: "Apply a unified diff across one or more files".to_string(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "patch": { "type": "string", "description": "Unified diff text. Context must match exactly; a/`b/` prefixes stripped. New file: --- /dev/null → +++ path. Per-file hunk failure rolls back that file; other files may still apply." }
+            },
+            "required": ["patch"],
+            "additionalProperties": false
+        }),
+        execution_mode: Some(ToolExecutionMode::Sequential),
+        prepare_arguments: None,
+        output_schema: None,
     }
 }
 

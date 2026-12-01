@@ -88,7 +88,7 @@ const PROMPT_MAX_CHARS: usize = 16_000;
 const COMPLEX_THRESHOLD: f64 = 0.5;
 
 /// 视为"实现已开始"的工具名（成功结果才作数）
-const EDIT_TOOLS: &[&str] = &["edit", "write"];
+const EDIT_TOOLS: &[&str] = &["edit", "patch", "write"];
 
 /// `/jet` 子命令（顺序 = 输入框候选顺序）
 const SUBCOMMANDS: &[SubcommandDef] = &[

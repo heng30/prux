@@ -3568,6 +3568,15 @@ impl Agent {
                 let (result, _patch, _first_line) = tools::execute_edit(path, edits, cwd).await?;
                 Ok(result)
             }
+            "patch" => {
+                let patch = arguments
+                    .get("patch")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| {
+                        tools::ToolError("patch tool is missing patch argument".to_string())
+                    })?;
+                tools::execute_patch(patch, cwd).await
+            }
             #[cfg(windows)]
             "powershell" => {
                 let command = arguments

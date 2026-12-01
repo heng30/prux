@@ -19,6 +19,7 @@ use crate::{
         mermaid,
         provider::{AgentMessage, ContentBlock},
         settings_manager,
+        tools::patch_paths,
     },
     utils::{
         color::Rgb,
@@ -1001,6 +1002,13 @@ impl Transcript {
                 .unwrap_or_default()
         } else if matches!(name, "edit" | "write") && path.is_some() {
             String::new()
+        } else if name == "patch" {
+            // 实参是整段 diff，卡片头部只报目标文件。
+            args.get("patch")
+                .and_then(Value::as_str)
+                .map(patch_paths)
+                .unwrap_or_default()
+                .join(" ")
         } else {
             summarize_args(args)
         };

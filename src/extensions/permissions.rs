@@ -57,7 +57,7 @@ use crate::{
             BeforeToolCallOutcome, DialogBlockedKind, Extension, ExtensionCommand, ExtensionHook,
             ExtensionMode, ExtensionSetting, ExtensionTool, ExtensionUiRequest, ForkProjectInfo,
             SelectOption, SubcommandDef, ToolExecCtx, UiNotifyLevel, ask_pending,
-            ask_prompt_with_kind, request_ui, ui_ready,
+            ask_prompt_with_kind, request_ui, tools::patch_paths, ui_ready,
         },
         provider::AgentMessage,
         session_manager::Session,
@@ -540,16 +540,32 @@ fn evaluate(policy: &Policy, tool: &str, args: &Value, cwd: &Path) -> Outcome {
         }
     } else {
         let dir = tool_direction(tool);
-        if let Some(path) = args.get("path").and_then(Value::as_str) {
-            value = path.to_string();
-            let forms = paths::canonical_forms(path, cwd);
-            decision = tighten_with(decision, policy.path_decision(&forms, dir));
-            if any_form_outside(&forms, cwd) {
-                decision = tighten_with(decision, policy.external_decision(&forms, dir));
-            }
-            decision = tighten_with(decision, policy.tool_decision(tool, &forms));
+        // `patch` 没有 `path` 参数，它的目标路径在 diff 文本里：逐个取出来按写方向判定，
+        // 否则一条补丁可以绕开路径层与外部目录层直接写到工作目录之外。
+        let targets: Vec<String> = if tool == "patch" {
+            args.get("patch")
+                .and_then(Value::as_str)
+                .map(patch_paths)
+                .unwrap_or_default()
         } else {
+            args.get("path")
+                .and_then(Value::as_str)
+                .map(|path| vec![path.to_string()])
+                .unwrap_or_default()
+        };
+
+        if targets.is_empty() {
             decision = tighten_with(decision, policy.tool_decision(tool, &["*".to_string()]));
+        } else {
+            for target in &targets {
+                value = target.clone();
+                let forms = paths::canonical_forms(target, cwd);
+                decision = tighten_with(decision, policy.path_decision(&forms, dir));
+                if any_form_outside(&forms, cwd) {
+                    decision = tighten_with(decision, policy.external_decision(&forms, dir));
+                }
+                decision = tighten_with(decision, policy.tool_decision(tool, &forms));
+            }
         }
 
         // 域名层：入参 JSON 里任意深度的绝对 URL（MCP 把 URL 塞在 arguments.url 也能命中）。
@@ -620,10 +636,10 @@ fn is_shell_tool(tool: &str) -> bool {
     matches!(tool, "bash" | "powershell")
 }
 
-/// 工具访问方向：`write` / `edit` 是写，其余按读处理。
+/// 工具访问方向：`write` / `edit` / `patch` 是写，其余按读处理。
 fn tool_direction(tool: &str) -> Direction {
     match tool {
-        "write" | "edit" => Direction::Write,
+        "write" | "edit" | "patch" => Direction::Write,
         _ => Direction::Read,
     }
 }

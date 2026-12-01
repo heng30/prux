@@ -618,7 +618,7 @@ fn map_event(event: &Value) -> Option<Value> {
 fn tool_kind(tool: &str) -> &'static str {
     match tool {
         "read" => "read",
-        "edit" | "write" => "edit",
+        "edit" | "patch" | "write" => "edit",
         "bash" | "powershell" => "execute",
         "grep" | "find" | "ls" => "search",
         "web_search" | "web_fetch" | "fetch" => "fetch",

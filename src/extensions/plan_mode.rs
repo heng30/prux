@@ -940,19 +940,19 @@ impl Extension for PlanMode {
         }
     }
 
-    /// plan mode 开启时从内置工具白名单中移除 `edit` / `write`，未开启时原样返回。
+    /// plan mode 开启时从内置工具白名单中移除 `edit` / `patch` / `write`，未开启时原样返回。
     fn filter_tools(&self, selected: Vec<String>) -> Vec<String> {
         if state().lock().enabled {
             selected
                 .into_iter()
-                .filter(|t| !matches!(t.as_str(), "edit" | "write"))
+                .filter(|t| !matches!(t.as_str(), "edit" | "patch" | "write"))
                 .collect()
         } else {
             selected
         }
     }
 
-    /// plan mode 开启时拦截写操作：`edit`/`write` 直接拒绝，shell 类工具（`bash`/`powershell`）
+    /// plan mode 开启时拦截写操作：`edit`/`patch`/`write` 直接拒绝，shell 类工具（`bash`/`powershell`）
     /// 仅放行命中只读白名单（[`SAFE_PATTERNS`]）且不含破坏性模式的命令；未开启时一律放行（`Ok(None)`）。
     ///
     /// 白名单是 Unix 命令正则，PowerShell 的动-名词命令（`Get-ChildItem` 等）匹配不上，
@@ -968,7 +968,7 @@ impl Extension for PlanMode {
             return Ok(None);
         }
         match name {
-            "edit" | "write" => Err(ToolError(format!(
+            "edit" | "patch" | "write" => Err(ToolError(format!(
                 "Plan mode: {name} is disabled (read-only exploration). Use /plan to disable plan mode first."
             ))),
             "bash" | "powershell" => {
