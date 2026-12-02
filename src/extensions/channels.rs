@@ -12,7 +12,9 @@
 //! - **白名单**：只应答 `allowedChatIds` 里的 chat（`allowAllChats` 显式放开）。
 //!   未授权的 chat 一律不回——回了就等于对外确认「这个 bot 是活的」；
 //! - **只回最后一次**：一轮可能产生多条 assistant 消息（工具调用之间），
-//!   只在整轮 settle 时把**最后一条**的文本发回去，不逐条刷屏；
+//!   只在整轮 settle 时把**最后一条**的文本发回去，不逐条刷屏。
+//!   收件人是最近给 bot 发过消息的 chat，还没人发过就取 `allowedChatIds` 首项
+//!   （否则电脑端发起的一轮从一开始就无处可发）；
 //! - **默认不启用，且不自动连网**：需要用户自己建 bot、填 token，再在要接管的那个进程里
 //!   `/channels start`。同一个 bot token 只能被一个进程长轮询（第二个进程会撞 409），
 //!   自动启动等于让先起来的进程随机抢到它。
@@ -211,14 +213,14 @@ impl Extension for Channels {
                     lock().pending_reply = None;
                     return;
                 }
-                let (chat, text) = {
+                let text = {
                     let mut st = lock();
-                    match (st.last_chat, st.pending_reply.take()) {
-                        (Some(chat), Some(text)) if !text.trim().is_empty() => (chat, text),
-                        _ => return,
-                    }
+                    st.pending_reply.take()
                 };
-                spawn_reply(chat, text);
+                match text {
+                    Some(text) if !text.trim().is_empty() => spawn_reply(text),
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -454,11 +456,20 @@ fn report_once(reported: &mut Option<String>, message: String) {
 }
 
 /// 把回复发回 Telegram；没有运行时不发。
-fn spawn_reply(chat: i64, text: String) {
+///
+/// 目标 chat：优先取最近给 bot 发过消息的那个，否则回退白名单首项——
+/// 否则电脑端发起的一轮从一开始就无处可发（bot 没人写过话时永远不推）。
+fn spawn_reply(text: String) {
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         return;
     };
     let cfg = config::load();
+    let Some(chat) = lock()
+        .last_chat
+        .or_else(|| cfg.telegram.allowed_chat_ids.first().copied())
+    else {
+        return;
+    };
     let Some(token) = config::resolve_credential(
         cfg.telegram.bot_token.as_deref(),
         cfg.telegram.bot_token_env.as_deref(),
