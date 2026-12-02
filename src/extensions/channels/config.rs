@@ -28,7 +28,6 @@ const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 30;
 /// 首次启用扩展时落盘的默认配置文本：只在文件不存在时写入，已存在的文件不动。
 const DEFAULT_CONFIG_TEXT: &str = r#"{
   "telegram": {
-    "enabled": true,
     "botToken": "$TELEGRAM_BOT_TOKEN",
     "allowedChatIds": [],
     "allowAllChats": false,
@@ -62,8 +61,6 @@ pub struct ChannelsConfig {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TelegramChannelConfig {
-    /// 是否启用轮询；`false` = 扩展开着也不连网
-    pub enabled: bool,
     /// bot token 字面量；空则回退 [`Self::bot_token_env`] 再回退 `TELEGRAM_BOT_TOKEN`
     pub bot_token: Option<String>,
     /// 从哪个环境变量读 token（优先于默认的 `TELEGRAM_BOT_TOKEN`）
@@ -83,7 +80,6 @@ pub struct TelegramChannelConfig {
 impl Default for TelegramChannelConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
             bot_token: None,
             bot_token_env: None,
             allowed_chat_ids: Vec::new(),
@@ -163,7 +159,6 @@ mod tests {
     #[test]
     fn defaults_are_conservative() {
         let cfg = ChannelsConfig::default();
-        assert!(cfg.telegram.enabled, "默认连网，是否启用由扩展开关决定");
         assert!(!cfg.telegram.allow_all_chats, "默认不放开白名单");
         assert!(cfg.telegram.allowed_chat_ids.is_empty());
         assert_eq!(cfg.telegram.max_reply_chars, DEFAULT_MAX_REPLY_CHARS);
@@ -175,14 +170,12 @@ mod tests {
         let cfg: ChannelsConfig = serde_json::from_str(
             r#"{
                 "telegram": {
-                    "enabled": true,
                     "allowedChatIds": [42, 43],
                     "maxReplyChars": 100
                 }
             }"#,
         )
         .unwrap();
-        assert!(cfg.telegram.enabled);
         assert_eq!(cfg.telegram.allowed_chat_ids, vec![42, 43]);
         assert_eq!(cfg.telegram.max_reply_chars, 100);
         // 未出现的键取缺省
@@ -206,7 +199,6 @@ mod tests {
 
         // 模板本身必须是可解析的合法配置。
         let cfg: ChannelsConfig = serde_json::from_str(DEFAULT_CONFIG_TEXT).unwrap();
-        assert!(cfg.telegram.enabled);
         assert!(cfg.telegram.allowed_chat_ids.is_empty());
     }
 

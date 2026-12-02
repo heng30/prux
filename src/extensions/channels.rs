@@ -13,14 +13,15 @@
 //!   未授权的 chat 一律不回——回了就等于对外确认「这个 bot 是活的」；
 //! - **只回最后一次**：一轮可能产生多条 assistant 消息（工具调用之间），
 //!   只在整轮 settle 时把**最后一条**的文本发回去，不逐条刷屏；
-//! - **默认不启用**：需要用户自己建 bot、填 token。
+//! - **默认不启用，且不自动连网**：需要用户自己建 bot、填 token，再在要接管的那个进程里
+//!   `/channels start`。同一个 bot token 只能被一个进程长轮询（第二个进程会撞 409），
+//!   自动启动等于让先起来的进程随机抢到它。
 //!
 //! 配置在 `agent_dir()/extensions/channels.json`：
 //!
 //! ```json
 //! {
 //!   "telegram": {
-//!     "enabled": true,
 //!     "botToken": "$TELEGRAM_BOT_TOKEN",
 //!     "allowedChatIds": [123456789],
 //!     "allowAllChats": false,
@@ -39,12 +40,15 @@ use crate::{
     core::{
         extensions::{
             CommandHost, Extension, ExtensionCommand, ExtensionHook, ExtensionMode, ExtensionTool,
-            ExtensionUiRequest, ForkProjectInfo, ToolExecCtx, UiNotifyLevel, request_ui,
+            ExtensionUiRequest, ForkProjectInfo, SubcommandDef, ToolExecCtx, UiNotifyLevel,
+            request_ui,
         },
         provider::AgentMessage,
         tools::{ToolError, ToolResult},
     },
-    extensions::{EXTENSION_FACTORIES, ExtensionFactory, PRIORITY_CHANNELS, util::notify_toast},
+    extensions::{
+        EXTENSION_FACTORIES, ExtensionFactory, PRIORITY_CHANNELS, command_arg, util::notify_toast,
+    },
     modes::tui::handlers::register_host_command,
     utils::{http, truncate::truncate_chars},
 };
@@ -60,6 +64,10 @@ use tokio::sync::watch;
 const EXT: &str = "channels";
 /// 斜杠命令名
 const CMD: &str = "channels";
+/// `/channels start` 子命令：在当前进程内启动轮询
+const SUB_START: &str = "start";
+/// `/channels stop` 子命令：停掉轮询
+const SUB_STOP: &str = "stop";
 /// Telegram Bot API 基址
 const TELEGRAM_API_BASE: &str = "https://api.telegram.org";
 
@@ -135,14 +143,23 @@ impl Extension for Channels {
         Vec::new()
     }
 
-    /// 声明 `/channels` 命令（打印状态）。
+    /// 声明 `/channels` 命令（打印状态，`start` / `stop` 控制轮询）。
     fn commands(&self) -> Vec<ExtensionCommand> {
         vec![ExtensionCommand {
             name: CMD.to_string(),
             description: "/channels shows the Telegram bridge status".to_string(),
             // handler 只读扩展状态与配置、不锁 agent，忙碌时可安全执行。
             busy_safe: true,
-            subcommands: Vec::new(),
+            subcommands: vec![
+                SubcommandDef {
+                    name: SUB_START,
+                    description: "Start polling in this process",
+                },
+                SubcommandDef {
+                    name: SUB_STOP,
+                    description: "Stop polling",
+                },
+            ],
         }]
     }
 
@@ -156,15 +173,16 @@ impl Extension for Channels {
         vec![ExtensionHook::AgentEvent]
     }
 
-    /// 启用即按配置启动轮询；禁用即停轮询。
+    /// 启用只准备配置文件，禁用即停轮询。
+    ///
+    /// 启用**不**自动开始轮询：同一个 bot 只能被一个进程长轮询，自动启动会让
+    /// 先起来的那个进程抢到它，而这往往不是你要的那个。启动靠 `/channels start`。
     fn on_enabled_changed(&self, enabled: bool) {
-        if !enabled {
+        if enabled {
+            config::ensure_file();
+        } else {
             stop();
-            return;
         }
-
-        config::ensure_file();
-        start();
     }
 
     /// 按事件类型分发：记本轮最后一条 assistant 的正文，整轮结算时发回 Telegram。
@@ -216,8 +234,23 @@ impl Extension for Channels {
     }
 }
 
-/// `/channels`：把当前状态写进聊天区（不锁 agent）。
-fn command_channels(host: &mut dyn CommandHost, _raw: &str) -> bool {
+/// `/channels [start|stop]`：控制轮询并把当前状态写进聊天区（不锁 agent）。
+fn command_channels(host: &mut dyn CommandHost, raw: &str) -> bool {
+    match command_arg(raw) {
+        "" => {}
+        SUB_START => start(),
+        SUB_STOP => stop(),
+        other => {
+            host.push_message(
+                &format!(
+                    "Unknown /channels subcommand: {other}. Use `start`, `stop` or no argument."
+                ),
+                UiNotifyLevel::Warning,
+            );
+            return false;
+        }
+    }
+
     let cfg = config::load();
     let running = lock().running.is_some();
     let state = if running { "running" } else { "stopped" };
@@ -246,9 +279,6 @@ fn command_channels(host: &mut dyn CommandHost, _raw: &str) -> bool {
 /// 按配置启动轮询；已在跑或配置不全时什么都不做。
 fn start() {
     let cfg = config::load();
-    if !cfg.telegram.enabled {
-        return;
-    }
     let Some(token) = config::resolve_credential(
         cfg.telegram.bot_token.as_deref(),
         cfg.telegram.bot_token_env.as_deref(),
@@ -295,7 +325,7 @@ async fn poll_loop(
     initial: config::ChannelsConfig,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    // 白名单/开关每轮重读，改完即时生效（见循环内 `config::load`）。
+    // 白名单每轮重读，改完即时生效（见循环内 `config::load`）。
     let client = match http::build_client_with_options(&http::ClientOptions {
         timeout: Duration::from_secs(initial.telegram.request_timeout_secs.max(1)),
         user_agent: Some(concat!("prux/", env!("CARGO_PKG_VERSION"))),
@@ -321,11 +351,8 @@ async fn poll_loop(
             return;
         }
 
-        // 每轮重读：手工改 channels.json 的白名单不该要求重启进程。
+        // 白名单每轮重读：手工改 channels.json 不该要求重启进程。
         let cfg = config::load();
-        if !cfg.telegram.enabled {
-            return;
-        }
 
         let url = format!(
             "{TELEGRAM_API_BASE}/bot{token}/getUpdates?timeout={}&offset={offset}",
