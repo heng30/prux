@@ -11,12 +11,6 @@ use std::{
     sync::RwLock,
 };
 
-/// channels.json 读写锁（读配置与并发写盘）。
-static CONFIG_LOCK: RwLock<()> = RwLock::new(());
-
-/// channels.json 的缓存层（锁序恒为「RwLock → 缓存 Mutex」）。
-static CONFIG_CACHE: ConfigCache = ConfigCache::new();
-
 /// 配置目录子路径
 const CONFIG_SUBDIR: &str = "extensions";
 
@@ -25,12 +19,31 @@ const CONFIG_FILE: &str = "channels.json";
 
 /// 默认回复字符上限（Telegram 单条消息上限 4096，留出余量）。
 const DEFAULT_MAX_REPLY_CHARS: usize = 3500;
-
 /// 默认长轮询超时秒数。
 const DEFAULT_POLL_TIMEOUT_SECS: u64 = 25;
 
 /// 默认单次 HTTP 请求超时秒数。
 const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 30;
+
+/// 首次启用扩展时落盘的默认配置文本：只在文件不存在时写入，已存在的文件不动。
+const DEFAULT_CONFIG_TEXT: &str = r#"{
+  "telegram": {
+    "enabled": true,
+    "botToken": "$TELEGRAM_BOT_TOKEN",
+    "allowedChatIds": [],
+    "allowAllChats": false,
+    "maxReplyChars": 3500,
+    "pollTimeoutSecs": 25,
+    "requestTimeoutSecs": 30
+  }
+}
+"#;
+
+/// channels.json 读写锁（读配置与并发写盘）。
+static CONFIG_LOCK: RwLock<()> = RwLock::new(());
+
+/// channels.json 的缓存层（锁序恒为「RwLock → 缓存 Mutex」）。
+static CONFIG_CACHE: ConfigCache = ConfigCache::new();
 
 /// 配置文件路径：`agent_dir()/extensions/channels.json`
 pub fn config_path() -> PathBuf {
@@ -70,7 +83,7 @@ pub struct TelegramChannelConfig {
 impl Default for TelegramChannelConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             bot_token: None,
             bot_token_env: None,
             allowed_chat_ids: Vec::new(),
@@ -111,6 +124,20 @@ pub fn resolve_credential(
         .filter(|v| !v.trim().is_empty())
 }
 
+/// 首次启用扩展时写出默认配置；文件已存在则不动。
+pub fn ensure_file() {
+    let path = config_path();
+    // 锁序固定为「RwLock → 缓存 Mutex」（见 `ConfigCache` 模块文档）。
+    let _guard = CONFIG_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    if path.exists() {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        _ = std::fs::create_dir_all(parent);
+    }
+    _ = std::fs::write(&path, DEFAULT_CONFIG_TEXT);
+}
+
 /// 从磁盘加载配置；文件缺失或解析失败时返回缺省值。
 pub fn load() -> ChannelsConfig {
     let path = config_path();
@@ -136,7 +163,7 @@ mod tests {
     #[test]
     fn defaults_are_conservative() {
         let cfg = ChannelsConfig::default();
-        assert!(!cfg.telegram.enabled, "默认不连网");
+        assert!(cfg.telegram.enabled, "默认连网，是否启用由扩展开关决定");
         assert!(!cfg.telegram.allow_all_chats, "默认不放开白名单");
         assert!(cfg.telegram.allowed_chat_ids.is_empty());
         assert_eq!(cfg.telegram.max_reply_chars, DEFAULT_MAX_REPLY_CHARS);
@@ -161,6 +188,26 @@ mod tests {
         // 未出现的键取缺省
         assert_eq!(cfg.telegram.poll_timeout_secs, DEFAULT_POLL_TIMEOUT_SECS);
         assert!(!cfg.telegram.allow_all_chats);
+    }
+
+    #[test]
+    fn writes_default_file_once() {
+        let _g = crate::test_support::AgentDirGuard::temp();
+        ensure_file();
+        assert_eq!(
+            std::fs::read_to_string(config_path()).unwrap(),
+            DEFAULT_CONFIG_TEXT
+        );
+
+        // 已存在的文件不动，哪怕它是坏 JSON。
+        std::fs::write(config_path(), "{}").unwrap();
+        ensure_file();
+        assert_eq!(std::fs::read_to_string(config_path()).unwrap(), "{}");
+
+        // 模板本身必须是可解析的合法配置。
+        let cfg: ChannelsConfig = serde_json::from_str(DEFAULT_CONFIG_TEXT).unwrap();
+        assert!(cfg.telegram.enabled);
+        assert!(cfg.telegram.allowed_chat_ids.is_empty());
     }
 
     #[test]

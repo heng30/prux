@@ -22,7 +22,7 @@
 //!   "telegram": {
 //!     "enabled": true,
 //!     "botToken": "$TELEGRAM_BOT_TOKEN",
-//!     "allowedChatIds": ["123456789"],
+//!     "allowedChatIds": [123456789],
 //!     "allowAllChats": false,
 //!     "maxReplyChars": 3500,
 //!     "pollTimeoutSecs": 25,
@@ -38,17 +38,22 @@ mod config;
 use crate::{
     core::{
         extensions::{
-            Extension, ExtensionCommand, ExtensionHook, ExtensionMode, ExtensionTool,
-            ExtensionUiRequest, ForkProjectInfo, UiNotifyLevel, request_ui,
+            CommandHost, Extension, ExtensionCommand, ExtensionHook, ExtensionMode, ExtensionTool,
+            ExtensionUiRequest, ForkProjectInfo, ToolExecCtx, UiNotifyLevel, request_ui,
         },
         provider::AgentMessage,
+        tools::{ToolError, ToolResult},
     },
     extensions::{EXTENSION_FACTORIES, ExtensionFactory, PRIORITY_CHANNELS, util::notify_toast},
-    utils::truncate::truncate_chars,
+    modes::tui::handlers::register_host_command,
+    utils::{http, truncate::truncate_chars},
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::{
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    time::Duration,
+};
 use tokio::sync::watch;
 
 /// 扩展名
@@ -143,7 +148,7 @@ impl Extension for Channels {
 
     /// 接线 `/channels` 执行入口（命令的「存在性」由已启用扩展的 [`Self::commands`] 声明）。
     fn on_registered(&self) {
-        crate::modes::tui::handlers::register_host_command(EXT, CMD, command_channels);
+        register_host_command(EXT, CMD, command_channels);
     }
 
     /// 需要 agent 事件流：`message_end` 抓回复、`agent_settled` 发回去。
@@ -157,6 +162,8 @@ impl Extension for Channels {
             stop();
             return;
         }
+
+        config::ensure_file();
         start();
     }
 
@@ -203,19 +210,14 @@ impl Extension for Channels {
         &self,
         name: String,
         _args: Value,
-        _ctx: crate::core::extensions::ToolExecCtx,
-    ) -> BoxFuture<'static, Result<crate::core::tools::ToolResult, crate::core::tools::ToolError>>
-    {
-        Box::pin(async move {
-            Err(crate::core::tools::ToolError(format!(
-                "extension {EXT}: unknown tool: {name}"
-            )))
-        })
+        _ctx: ToolExecCtx,
+    ) -> BoxFuture<'static, Result<ToolResult, ToolError>> {
+        Box::pin(async move { Err(ToolError(format!("extension {EXT}: unknown tool: {name}"))) })
     }
 }
 
 /// `/channels`：把当前状态写进聊天区（不锁 agent）。
-fn command_channels(host: &mut dyn crate::core::extensions::CommandHost, _raw: &str) -> bool {
+fn command_channels(host: &mut dyn CommandHost, _raw: &str) -> bool {
     let cfg = config::load();
     let running = lock().running.is_some();
     let state = if running { "running" } else { "stopped" };
@@ -293,21 +295,20 @@ async fn poll_loop(
     cfg: config::ChannelsConfig,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    let client =
-        match crate::utils::http::build_client_with_options(&crate::utils::http::ClientOptions {
-            timeout: std::time::Duration::from_secs(cfg.telegram.request_timeout_secs.max(1)),
-            user_agent: Some(concat!("prux/", env!("CARGO_PKG_VERSION"))),
-            ..Default::default()
-        }) {
-            Ok(client) => client,
-            Err(err) => {
-                notify_toast(
-                    &format!("channels: cannot build HTTP client: {err}"),
-                    UiNotifyLevel::Error,
-                );
-                return;
-            }
-        };
+    let client = match http::build_client_with_options(&http::ClientOptions {
+        timeout: Duration::from_secs(cfg.telegram.request_timeout_secs.max(1)),
+        user_agent: Some(concat!("prux/", env!("CARGO_PKG_VERSION"))),
+        ..Default::default()
+    }) {
+        Ok(client) => client,
+        Err(err) => {
+            notify_toast(
+                &format!("channels: cannot build HTTP client: {err}"),
+                UiNotifyLevel::Error,
+            );
+            return;
+        }
+    };
 
     let mut offset: i64 = 0;
     let mut reported: Option<String> = None;
@@ -344,15 +345,15 @@ async fn poll_loop(
                 }
             }
             Ok(response) => {
-                let summary = crate::utils::http::error_summary(response).await;
+                let summary = http::error_summary(response).await;
                 report_once(&mut reported, format!("channels: {summary}"));
                 // 出错后别打转：等一会儿再试。
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
                 continue;
             }
             Err(err) => {
                 report_once(&mut reported, format!("channels: request failed: {err}"));
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
                 continue;
             }
         };
@@ -427,13 +428,11 @@ fn spawn_reply(chat: i64, text: String) {
     );
 
     handle.spawn(async move {
-        let Ok(client) =
-            crate::utils::http::build_client_with_options(&crate::utils::http::ClientOptions {
-                timeout: std::time::Duration::from_secs(cfg.telegram.request_timeout_secs.max(1)),
-                user_agent: Some(concat!("prux/", env!("CARGO_PKG_VERSION"))),
-                ..Default::default()
-            })
-        else {
+        let Ok(client) = http::build_client_with_options(&http::ClientOptions {
+            timeout: Duration::from_secs(cfg.telegram.request_timeout_secs.max(1)),
+            user_agent: Some(concat!("prux/", env!("CARGO_PKG_VERSION"))),
+            ..Default::default()
+        }) else {
             return;
         };
         let url = format!("{TELEGRAM_API_BASE}/bot{token}/sendMessage");
@@ -445,7 +444,7 @@ fn spawn_reply(chat: i64, text: String) {
         if let Ok(response) = sent
             && !response.status().is_success()
         {
-            let summary = crate::utils::http::error_summary(response).await;
+            let summary = http::error_summary(response).await;
             notify_toast(
                 &format!("channels: sendMessage failed: {summary}"),
                 UiNotifyLevel::Warning,

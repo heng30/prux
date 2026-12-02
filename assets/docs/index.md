@@ -34,6 +34,7 @@ prux
 - [MCP](extensions/mcp.md) - `mcp` 扩展：接入外部 MCP 服务器的配置发现与字段、`mcp` 工具、各种 `mcp.json` 配置例子、生命周期与缓存、OAuth 2.1、命令。
 - [权限门控（Permissions）](extensions/permissions.md) - `permissions` 扩展：五层策略（路径 / 工作目录边界 / 域名 / 工具 / bash 命令）、模式匹配与优先级、`ask` 的 fail-closed 语义与会话放行、review log。
 - [SSH 远程工具与隧道（ssh-remote）](extensions/ssh-remote.md) - `ssh-remote` 扩展：`remote_exec` / `remote_read` / `remote_ls` / `remote_grep` / `remote_sync` / `remote_pwd` / `remote_default` 显式操作远端（内置工具仍只操作本地），`/ssh` 目标管理、`/tunnel` 端口转发、认证与主机密钥、输出预算。
+- [Telegram 桥（channels）](extensions/channels.md) - `channels` 扩展：把 bot 聊天变成同一个 agent 的第二个入口，建 bot 与取 chat id、`channels.json` 各键、白名单与回复行为、`/channels` 状态。
 - [收工检查（vet）](extensions/vet.md) - `vet` 扩展：结算前跑项目检查、把失败喂回模型继续修，配置项、三条收敛条件与 `/vet` 命令。
 - [技能（Skills）](skills.md) - Agent Skills，按需复用的能力（`/skill:name`）。
 - [提示模板（Prompt templates）](prompt-templates.md) - 由斜杠命令展开的可复用提示。

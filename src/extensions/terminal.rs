@@ -29,12 +29,14 @@ use crate::{
             ToolExposure,
         },
         provider::AgentMessage,
+        session_manager::Session,
         tools::{ToolError, ToolResult},
     },
     extensions::{
-        EXTENSION_FACTORIES, ExtensionFactory, PRIORITY_TERMINAL, util::opt_i64, util::opt_str,
-        util::req_str,
+        EXTENSION_FACTORIES, ExtensionFactory, PRIORITY_TERMINAL,
+        util::{opt_i64, opt_str, req_str, session_id_of},
     },
+    utils::paths,
 };
 use futures_util::future::BoxFuture;
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
@@ -43,7 +45,10 @@ use std::{
     collections::HashMap,
     io::{Read, Write},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -62,8 +67,16 @@ const MAX_READ_WAIT_MS: u64 = 10_000;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 /// 回收时 join reader 线程的上限（Windows ConPTY 上可能永久阻塞）。
 const READER_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// 终端 id 自增计数器，与进程内 pid 一起构成唯一 id。
-static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// 自声明工厂：linkme 分布式切片。
+#[linkme::distributed_slice(EXTENSION_FACTORIES)]
+static TERMINAL_FACTORY: ExtensionFactory = ExtensionFactory {
+    priority: PRIORITY_TERMINAL,
+    make: || -> Arc<dyn Extension> { Arc::new(Terminal) },
+};
 
 /// 会话 id 槽：终端按会话归属，`list` 与清理都靠它。
 fn session_slot() -> &'static Mutex<Option<String>> {
@@ -259,13 +272,6 @@ fn join_reader(handle: std::thread::JoinHandle<()>) {
     let _ = done_rx.recv_timeout(READER_JOIN_TIMEOUT);
 }
 
-/// 自声明工厂：linkme 分布式切片。
-#[linkme::distributed_slice(EXTENSION_FACTORIES)]
-static TERMINAL_FACTORY: ExtensionFactory = ExtensionFactory {
-    priority: PRIORITY_TERMINAL,
-    make: || -> Arc<dyn Extension> { Arc::new(Terminal) },
-};
-
 /// 持久 PTY 终端扩展。
 pub struct Terminal;
 
@@ -305,12 +311,7 @@ impl Extension for Terminal {
     }
 
     /// 会话建立：记住会话 id，新终端归到这个会话。
-    fn on_session_start(
-        &self,
-        _cwd: &str,
-        _messages: &[AgentMessage],
-        session: Option<&crate::core::session_manager::Session>,
-    ) {
+    fn on_session_start(&self, _cwd: &str, _messages: &[AgentMessage], session: Option<&Session>) {
         *session_slot().lock().unwrap_or_else(|e| e.into_inner()) =
             session.map(|s| s.session_id.clone());
     }
@@ -327,8 +328,7 @@ impl Extension for Terminal {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         TerminalRegistry::global().kill_session(old.as_deref());
-        *session_slot().lock().unwrap_or_else(|e| e.into_inner()) =
-            crate::extensions::util::session_id_of(session_path);
+        *session_slot().lock().unwrap_or_else(|e| e.into_inner()) = session_id_of(session_path);
     }
 
     /// 禁用时关掉所有终端——工具面消失后再也停不了它们。
@@ -450,7 +450,7 @@ fn action_start(args: &Value, default_cwd: &str) -> Result<ToolResult, ToolError
         })
         .unwrap_or_default();
     let cwd: PathBuf = opt_str(args, "cwd")
-        .map(|raw| crate::utils::paths::resolve_path(raw, default_cwd))
+        .map(|raw| paths::resolve_path(raw, default_cwd))
         .unwrap_or_else(|| PathBuf::from(default_cwd));
 
     let registry = TerminalRegistry::global();
@@ -487,10 +487,7 @@ fn action_start(args: &Value, default_cwd: &str) -> Result<ToolResult, ToolError
         .try_clone_reader()
         .map_err(|e| ToolError(format!("terminal start failed: clone_reader: {e}")))?;
 
-    let id = format!(
-        "term-{}",
-        NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    );
+    let id = format!("term-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
     let entry = Arc::new(TerminalEntry {
         session_id: session_id(),
         command: format!("{command} {}", extra_args.join(" "))
