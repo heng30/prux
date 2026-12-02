@@ -33,7 +33,8 @@ const DEFAULT_CONFIG_TEXT: &str = r#"{
     "allowAllChats": false,
     "maxReplyChars": 3500,
     "pollTimeoutSecs": 25,
-    "requestTimeoutSecs": 30
+    "requestTimeoutSecs": 30,
+    "proxy": ""
   }
 }
 "#;
@@ -75,6 +76,8 @@ pub struct TelegramChannelConfig {
     pub poll_timeout_secs: u64,
     /// 单次 HTTP 请求的超时秒数
     pub request_timeout_secs: u64,
+    /// 代理地址（如 `socks5://127.0.0.1:1084`）；设置后覆盖环境变量代理，空或未设置则沿用环境
+    pub proxy: Option<String>,
 }
 
 impl Default for TelegramChannelConfig {
@@ -87,6 +90,7 @@ impl Default for TelegramChannelConfig {
             max_reply_chars: DEFAULT_MAX_REPLY_CHARS,
             poll_timeout_secs: DEFAULT_POLL_TIMEOUT_SECS,
             request_timeout_secs: DEFAULT_REQUEST_TIMEOUT_SECS,
+            proxy: None,
         }
     }
 }
@@ -171,13 +175,18 @@ mod tests {
             r#"{
                 "telegram": {
                     "allowedChatIds": [42, 43],
-                    "maxReplyChars": 100
+                    "maxReplyChars": 100,
+                    "proxy": "socks5://127.0.0.1:1084"
                 }
             }"#,
         )
         .unwrap();
         assert_eq!(cfg.telegram.allowed_chat_ids, vec![42, 43]);
         assert_eq!(cfg.telegram.max_reply_chars, 100);
+        assert_eq!(
+            cfg.telegram.proxy.as_deref(),
+            Some("socks5://127.0.0.1:1084")
+        );
         // 未出现的键取缺省
         assert_eq!(cfg.telegram.poll_timeout_secs, DEFAULT_POLL_TIMEOUT_SECS);
         assert!(!cfg.telegram.allow_all_chats);

@@ -27,12 +27,13 @@
 //!     "allowAllChats": false,
 //!     "maxReplyChars": 3500,
 //!     "pollTimeoutSecs": 25,
-//!     "requestTimeoutSecs": 30
+//!     "requestTimeoutSecs": 30,
+//!     "proxy": "socks5h://127.0.0.1:1084"
 //!   }
 //! }
 //! ```
 //!
-//! `botToken` 支持 `$ENV_VAR` 间接引用（见 [`resolve_credential`]）。
+//! `botToken` 支持 `$ENV_VAR` 间接引用（见 [`resolve_credential`]）；`proxy` 设置后覆盖环境变量代理。
 
 mod config;
 
@@ -329,6 +330,7 @@ async fn poll_loop(
     let client = match http::build_client_with_options(&http::ClientOptions {
         timeout: Duration::from_secs(initial.telegram.request_timeout_secs.max(1)),
         user_agent: Some(concat!("prux/", env!("CARGO_PKG_VERSION"))),
+        proxy: initial.telegram.proxy.as_deref(),
         ..Default::default()
     }) {
         Ok(client) => client,
@@ -475,6 +477,7 @@ fn spawn_reply(chat: i64, text: String) {
         let Ok(client) = http::build_client_with_options(&http::ClientOptions {
             timeout: Duration::from_secs(cfg.telegram.request_timeout_secs.max(1)),
             user_agent: Some(concat!("prux/", env!("CARGO_PKG_VERSION"))),
+            proxy: cfg.telegram.proxy.as_deref(),
             ..Default::default()
         }) else {
             return;
