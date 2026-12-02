@@ -292,11 +292,12 @@ fn stop() {
 /// 长轮询主循环：拉更新 → 注入消息；收到关停信号即退出。
 async fn poll_loop(
     token: String,
-    cfg: config::ChannelsConfig,
+    initial: config::ChannelsConfig,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    // 白名单/开关每轮重读，改完即时生效（见循环内 `config::load`）。
     let client = match http::build_client_with_options(&http::ClientOptions {
-        timeout: Duration::from_secs(cfg.telegram.request_timeout_secs.max(1)),
+        timeout: Duration::from_secs(initial.telegram.request_timeout_secs.max(1)),
         user_agent: Some(concat!("prux/", env!("CARGO_PKG_VERSION"))),
         ..Default::default()
     }) {
@@ -312,9 +313,17 @@ async fn poll_loop(
 
     let mut offset: i64 = 0;
     let mut reported: Option<String> = None;
+    // 已提示过「不在白名单」的 chat，只提示一次；加进白名单后自然不再走这条分支。
+    let mut denied: Vec<i64> = Vec::new();
 
     loop {
         if *shutdown.borrow() {
+            return;
+        }
+
+        // 每轮重读：手工改 channels.json 的白名单不该要求重启进程。
+        let cfg = config::load();
+        if !cfg.telegram.enabled {
             return;
         }
 
@@ -383,6 +392,14 @@ async fn poll_loop(
             }
             if !cfg.telegram.permits(chat) {
                 // 未授权的 chat 一律不回：回了就等于对外确认这个 bot 是活的。
+                // 但要在本机提示一次，否则「消息没反应」无从查起。
+                if !denied.contains(&chat) {
+                    denied.push(chat);
+                    notify_toast(
+                        &format!("channels: ignoring chat {chat} (add it to allowedChatIds)"),
+                        UiNotifyLevel::Warning,
+                    );
+                }
                 continue;
             }
 

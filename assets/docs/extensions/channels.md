@@ -35,26 +35,11 @@ token 等于这个 bot 的密码：谁拿到都能以它的身份收发消息。
 
 ## 2. 拿 chat id
 
-先给刚建好的 bot 发一条消息（私聊里说句 `hi`），然后在本机执行：
+私聊里 `chat.id` 就等于你自己的 user id，不用碰 bot API：在 Telegram 里搜 `@userinfobot`，
+发 `/start`，它回一行 `Id: 123456789`，这个数字就是 chat id，直接填进 `allowedChatIds`。
 
-```bash
-curl -s "https://api.telegram.org/bot<TOKEN>/getMe" | jq '.result.id'
-```
-
-没装 `jq` 就退一步：
-
-```bash
-curl -s "https://api.telegram.org/bot<TOKEN>/getMe" | grep -o '"chat":{"id":-\?[0-9]*'
-```
-
-拿到的数字就是 chat id：
-
-- 私聊是正数（如 `123456789`）；
-- 群聊 / 频道是负数（如 `-1001234567890`），且必须先 @bot 或被回复一次，
-  `getMe` 才看得到这个群；
-- 返回 `[]` 或空列表：消息已被别处消费（**prux 自己正在轮询时就会这样**）——先别让扩展跑
-  起来，或另建一个临时 bot 去查；
-- 只想查自己的 id 可以找 `@userinfobot`，但群 id 仍得用上面的办法。
+群聊 / 频道的 id 与你的 user id 不同，且是负数（如 `-1001234567890`）：把 bot 拉进群，
+再用会在群里报 id 的机器人（如 `@RawDataBot`）查。
 
 下面各节示例里的 `123456789` 是**占位符**，不是真值：照抄进 `allowedChatIds` 的结果是
 名单里没有你，任何消息都不被应答。
@@ -115,4 +100,5 @@ channels: running · token configured · replies to 1 chat(s)
 - **单会话**：注入的是**当前会话**，扩展不另建会话；在 TUI 里切会话，后续消息跟到新会话。
 - **只回最后一次**：一轮里可能有多条 assistant 消息（工具调用之间），只在整轮 settle 时把最后
   一条的文本发回去，不逐条刷屏；被中断的一轮不回复。
-- 改配置后不会自动重连：先关掉扩展 / 退出重启，新的 `channels.json` 才会被读。
+- 改 `channels.json` 里的 `enabled`、`allowedChatIds`、`allowAllChats` 与轮询相关数值**不用重启**：
+  每次轮询都重读配置（最迟一轮长轮询之后生效）；改 `botToken` 或 `requestTimeoutSecs` 则要重启。
