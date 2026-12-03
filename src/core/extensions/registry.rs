@@ -856,9 +856,13 @@ pub fn banner_names() -> Vec<String> {
 ///
 /// 默认关闭且当前仍关闭的扩展不写任何列表（= 回到默认态）。footer/banner 扩展
 /// 恒为默认启用，只会进 `disabledExtensions`。
+///
+/// 本进程**没有注册**的名字（如只在 `gui` feature 下编译的 pet）不在本次计算范围内，
+/// 按磁盘原值原样保留：否则在 TUI 里保存一次就会把它从 `enabledExtensions` 里抹掉。
 pub fn persist_extension_states() -> Result<()> {
     let mut disabled: Vec<String> = Vec::new();
     let mut enabled: Vec<String> = Vec::new();
+    let mut registered: Vec<String> = Vec::new();
 
     let tools: Vec<(String, bool, bool)> = registry()
         .lock()
@@ -868,6 +872,7 @@ pub fn persist_extension_states() -> Result<()> {
         .collect();
 
     for (name, is_enabled, default_enabled) in tools {
+        registered.push(name.clone());
         if is_enabled {
             if !default_enabled {
                 enabled.push(name);
@@ -877,22 +882,30 @@ pub fn persist_extension_states() -> Result<()> {
         }
     }
 
-    disabled.extend(
-        footer_registry()
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|e| !e.enabled)
-            .map(|e| e.ext.name().to_string()),
-    );
-    disabled.extend(
-        banner_registry()
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|e| !e.enabled)
-            .map(|e| e.ext.name().to_string()),
-    );
+    for e in footer_registry().lock().unwrap().iter() {
+        registered.push(e.ext.name().to_string());
+        if !e.enabled {
+            disabled.push(e.ext.name().to_string());
+        }
+    }
+    for e in banner_registry().lock().unwrap().iter() {
+        registered.push(e.ext.name().to_string());
+        if !e.enabled {
+            disabled.push(e.ext.name().to_string());
+        }
+    }
+
+    let (saved_disabled, saved_enabled) = settings_manager::read_global_extension_states();
+    for (saved, target) in [
+        (saved_disabled, &mut disabled),
+        (saved_enabled, &mut enabled),
+    ] {
+        for name in saved {
+            if !registered.contains(&name) && !target.contains(&name) {
+                target.push(name);
+            }
+        }
+    }
     disabled.sort();
     disabled.dedup();
     enabled.sort();

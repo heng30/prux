@@ -914,6 +914,18 @@ pub fn read_enabled_extensions() -> Vec<String> {
     )
 }
 
+/// 读**全局** settings.json 的两个扩展名列表，返回 `(disabledExtensions, enabledExtensions)`。
+///
+/// 与上面两个读取函数不同：不合并项目层，也不做任何过滤。写盘合并时用它取基准，
+/// 见 [`crate::core::extensions::persist_extension_states`]（本进程没注册的扩展要原样保留）。
+pub(crate) fn read_global_extension_states() -> (Vec<String>, Vec<String>) {
+    let v = settings_value();
+    (
+        string_array(&v, "disabledExtensions"),
+        string_array(&v, "enabledExtensions"),
+    )
+}
+
 /// 合并全局与项目的扩展名列表：项目条目追加在全局之后，同名去重（保留首次出现）。
 fn merge_extension_names(mut global: Vec<String>, project: Vec<String>) -> Vec<String> {
     for name in project {

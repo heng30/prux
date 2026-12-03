@@ -2468,6 +2468,35 @@ mod tests {
     }
 
     #[test]
+    fn persist_keeps_states_of_extensions_not_registered_here() {
+        // 回归：TUI 进程不注册 pet（仅 gui feature 编译），Ctrl+S 保存 /extension 时
+        // 曾把它从 enabledExtensions 里抹掉，GUI 那边就再也开不出桌宠。
+        let _g = crate::test_support::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _ad = crate::test_support::AgentDirGuard::temp();
+        crate::core::settings_manager::write_extension_states(
+            &["absent-disabled".to_string()],
+            &["absent-enabled".to_string()],
+        )
+        .ok();
+
+        persist_extension_states().unwrap();
+
+        let (disabled, enabled) = crate::core::settings_manager::read_global_extension_states();
+        assert!(
+            disabled.contains(&"absent-disabled".to_string()),
+            "未注册的禁用项被抹掉: {disabled:?}"
+        );
+        assert!(
+            enabled.contains(&"absent-enabled".to_string()),
+            "未注册的启用项被抹掉: {enabled:?}"
+        );
+
+        crate::core::settings_manager::write_extension_states(&[], &[]).ok();
+    }
+
+    #[test]
     fn mode_levels_filter_extensions_by_priority() {
         // 与 settings_manager/auth 测试共用 PRUX_AGENT_DIR：持锁串行
         let _g = crate::test_support::AUTH_TEST_LOCK
