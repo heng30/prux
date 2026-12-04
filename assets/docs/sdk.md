@@ -172,7 +172,7 @@ let usable = list_all_available_models_of_type(ModelType::Chat);
 
 ## 图片生成
 
-图片模型取自目录的 `type: "image"` 条目（`api` 为 `openrouter-images`，
+图片模型取自目录的 `type: "image"` 条目（`api` 为 `openrouter-images` / `openrouter-chat-images`，
 或扩展注册的图片协议实现，见 [extensions.md](extensions.md#协议实现图片与分类器)），
 与 chat 共用同一份 provider 凭据。调用是一次性的（非流式），**失败不抛错**——
 `stop_reason` 为 `"error"` 时看 `error_message`；输出里的图片是 base64，落盘/展示由调用方自理。

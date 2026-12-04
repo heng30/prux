@@ -189,13 +189,14 @@ fn normalize_tool_call_id(id: &str) -> String {
     sanitized.chars().take(64).collect()
 }
 
-/// thoughtSignature 必须是合法 base64 才保留
+/// thoughtSignature 必须是合法 base64 才保留（标准与 URL-safe 两种字母表都接受）
 fn valid_thought_signature(sig: &str) -> bool {
     if sig.is_empty() || !sig.len().is_multiple_of(4) {
         return false;
     }
-    sig.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+    sig.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=' || b == b'-' || b == b'_'
+    })
 }
 
 // 消息转换
@@ -1659,6 +1660,8 @@ mod tests {
     fn thought_signature_validation() {
         assert!(valid_thought_signature("AAAA"));
         assert!(valid_thought_signature("AAAABBBB"));
+        // 兼容托管方（LiteLLM 等）回传 URL-safe base64
+        assert!(valid_thought_signature("AA-_"));
         assert!(!valid_thought_signature("not base64!"));
         assert!(!valid_thought_signature("ABC")); // 长度非 4 倍数
     }

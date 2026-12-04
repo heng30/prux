@@ -169,7 +169,7 @@ pub struct VirtualModelDefinition {
     /// 模型类型：chat 型可路由，image / classifier 型是目录条目。
     pub model_type: ModelType,
     /// 协议实现标识：chat 型默认 [`VIRTUAL_MODEL_API`]（未经路由即报错），
-    /// image / classifier 型由扩展指定（内置 `openrouter-images` / `typesafe-system-one`
+    /// image / classifier 型由扩展指定（内置 `openrouter-chat-images` / `openrouter-images` / `typesafe-system-one`
     /// 或扩展注册的实现）。
     pub api: String,
     /// 请求基地址；空串表示由协议实现自行决定。

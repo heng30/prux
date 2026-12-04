@@ -12,7 +12,7 @@ fn non_chat_model_is_rejected_before_dispatch() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             for (kind, api, id) in [
-                (ModelType::Image, "openrouter-images", "flux.2-flex"),
+                (ModelType::Image, "openrouter-chat-images", "flux.2-flex"),
                 (ModelType::Classifier, "typesafe-system-one", "jev-latest"),
             ] {
                 let mut m = model_with_base("http://127.0.0.1:1", api);

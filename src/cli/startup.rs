@@ -348,8 +348,8 @@ pub async fn bootstrap() -> Startup {
         .unwrap_or_else(|| default_session_dir(&cwd, &agent_dir));
 
     // 会话选择
-    let mut session =
-        select_session(&parsed, &cwd, &default_dir).map(|s| resolve_missing_session_cwd(s, &cwd));
+    let mut session = select_session(&parsed, &cwd, &default_dir)
+        .map(|s| resolve_missing_session_cwd(s, &cwd, &default_dir));
 
     // --name：设置会话显示名
     if let Some(name) = &parsed.name {
@@ -748,7 +748,10 @@ fn missing_session_cwd(session: &Session) -> Option<&str> {
 /// `Cancel` 退出。非交互（stdin 不是终端）时按 pi 的口径直接报错退出。
 ///
 /// 只在 cwd **不存在**时介入：cwd 存在但与当前目录不同是正常用法（`--resume` 别人的项目）。
-fn resolve_missing_session_cwd(mut session: Session, cwd: &str) -> Session {
+///
+/// `fork_dir` 是本次的新会话目录（`--session-dir` / env / 当前 cwd 的默认目录）：fork 出来的会话落在这里，
+/// 不能落到被打开文件所在的旧项目目录。
+fn resolve_missing_session_cwd(mut session: Session, cwd: &str, fork_dir: &Path) -> Session {
     let Some(stored) = missing_session_cwd(&session).map(str::to_string) else {
         return session;
     };
@@ -788,7 +791,7 @@ fn resolve_missing_session_cwd(mut session: Session, cwd: &str) -> Session {
                 eprintln!("Error: cannot fork session: unknown session file");
                 std::process::exit(1);
             }
-            match Session::fork_from(&session_file, cwd, Some(session.session_dir.clone())) {
+            match Session::fork_from(&session_file, cwd, Some(fork_dir.to_path_buf())) {
                 Ok(forked) => forked,
                 Err(e) => {
                     eprintln!("Error: cannot fork session {session_file}: {e}");

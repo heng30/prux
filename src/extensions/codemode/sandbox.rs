@@ -489,9 +489,13 @@ fn eval_glue<'js>(
         .map_err(|e| caught_js_error(ctx, e, "codemode sandbox failed to start"))
 }
 
-/// 把脚本体包成 `async (tools, console) => { ... }` 并交给预置的 `run()`。
+/// 把脚本体包成 `async () => { ... }` 并交给预置的 `run()`。
+///
+/// `tools` / `console` 等名字由 glue 定义在 `globalThis` 上，不能做成箭头函数的形参：
+/// 形参与函数体的词法声明同属一个作用域，脚本体里写 `const tools = …` 会在解析阶段直接
+/// `SyntaxError: Identifier 'tools' has already been declared`。
 fn run_script_body<'js>(ctx: &Ctx<'js>, api: &Object<'js>, code: &str) -> Result<(), ScriptError> {
-    let source = format!("(async (tools, console) => {{{code}\n}})");
+    let source = format!("(async () => {{{code}\n}})");
     let mut options = rquickjs::context::EvalOptions::default();
     options.strict = false;
     options.filename = Some("codemode.js".to_string());
@@ -850,6 +854,18 @@ mod tests {
         };
         let outcome = run(request, host.clone()).await;
         (outcome, host)
+    }
+
+    /// 脚本体里的同名声明遮罩全局（pi 1.8.0 #11878）：`const tools` 不能再报 SyntaxError。
+    #[tokio::test]
+    async fn local_declarations_shadow_globals() {
+        let (out, _) = run_script(
+            "const tools = { plain: () => 'fake' };\nconst console = { log: () => {} };\nreturn tools.plain();",
+            BTreeMap::new(),
+        )
+        .await;
+        assert!(out.ok, "{out:?}");
+        assert_eq!(out.value, Some(json!("fake")));
     }
 
     /// 脚本能调工具、拿到返回值，并顶层 `return`。

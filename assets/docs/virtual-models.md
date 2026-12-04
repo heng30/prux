@@ -41,7 +41,7 @@ provider 层只收到物理模型；assistant 消息记的是物理模型，因�
 
 `VirtualModelDefinition::operation(provider, id, name, type, api)` 注册的是**操作型条目**：
 它不参与路由（没有路由器），只是给目录添一条可调用的 image / classifier 模型——
-`api` 指向内置实现（`openrouter-images` / `typesafe-system-one`）或随条目给出的扩展实现
+`api` 指向内置实现（`openrouter-images` / `openrouter-chat-images` / `typesafe-system-one`）或随条目给出的扩展实现
 （`with_image_impl()` / `with_classifier_impl()`；也有不带条目的 `Extension::image_apis()` /
 `classifier_apis()`，见 [extensions.md](extensions.md#协议实现图片与分类器)）。`with_base_url` /
 `with_cost` / `with_output` 提供请求基地址、单价与输出模态。

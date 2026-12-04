@@ -1383,7 +1383,7 @@ fn default_model_id(provider: &str) -> Option<&'static str> {
         "moonshotai-cn" => "kimi-k2.7-code",
         "nvidia" => "nvidia/nemotron-3.5-super-vl-120b-a12b",
         "openai" => "gpt-6.2-sol",
-        "opencode" => "kimi-k2.7-code",
+        "opencode" => "kimi-k3.1-pro",
         "opencode-go" => "kimi-k3.1-pro",
         "openrouter" => "moonshotai/kimi-k2.7-code",
         "qwen-token-plan" => "qwen3.8-max",
@@ -1530,7 +1530,7 @@ mod tests {
     #[test]
     fn catalog_has_models_offered_by_multiple_providers() {
         let _ad = crate::test_support::AgentDirGuard::temp();
-        let providers = providers_offering_model("claude-sonnet-4-5");
+        let providers = providers_offering_model("claude-sonnet-5");
         assert!(providers.len() > 1, "{providers:?}");
         assert!(providers.iter().any(|p| p == "anthropic"), "{providers:?}");
     }
@@ -1919,7 +1919,7 @@ mod tests {
         let chat = find_model_of_type("openrouter", id, ModelType::Chat).unwrap();
         let image = find_model_of_type("openrouter", id, ModelType::Image).unwrap();
         assert_eq!(chat.api, "openai-completions");
-        assert_eq!(image.api, "openrouter-images");
+        assert_eq!(image.api, "openrouter-chat-images");
         assert!(image.output.contains(&"image".to_string()));
         assert!(chat.output.is_empty());
 
@@ -2242,7 +2242,7 @@ mod tests {
         assert_eq!(cfg.allowed_fallback_models, fable.allowed_fallback_models);
 
         // 无该 compat 的模型为空（不发 fallbacks / beta）
-        let sonnet = find_model("anthropic", "claude-sonnet-4-5").unwrap();
+        let sonnet = find_model("anthropic", "claude-sonnet-5").unwrap();
         assert!(sonnet.allowed_fallback_models.is_empty());
     }
 
@@ -2294,7 +2294,7 @@ mod tests {
         // 只给 provider：用该 provider 的默认模型（查表）
         let (p, m, _) = resolve_provider_model(Some("opencode"), None, &s).unwrap();
         assert_eq!(p, "opencode");
-        assert_eq!(m, "kimi-k2.7-code");
+        assert_eq!(m, "kimi-k3.1-pro");
         let (p, m, _) = resolve_provider_model(Some("openai"), None, &s).unwrap();
         assert_eq!(p, "openai");
         assert_eq!(m, "gpt-6.2-sol");
@@ -2714,7 +2714,7 @@ mod tests {
 
         // 动态缓存只回一条 image（同 id）：chat 条目必须原样保留
         write_store(json!({
-            "openrouter": { "models": [{ "type": "image", "id": id, "api": "openrouter-images" }] }
+            "openrouter": { "models": [{ "type": "image", "id": id, "api": "openrouter-chat-images" }] }
         }));
         assert_eq!(
             find_model_of_type("openrouter", id, ModelType::Chat)
@@ -2726,7 +2726,7 @@ mod tests {
             find_model_of_type("openrouter", id, ModelType::Image)
                 .unwrap()
                 .api,
-            "openrouter-images"
+            "openrouter-chat-images"
         );
 
         // 用户 models.json 新增同 id 的 chat 模型：只替换 chat 条目，image 条目不受影响
@@ -2740,7 +2740,7 @@ mod tests {
             find_model_of_type("openrouter", id, ModelType::Image)
                 .unwrap()
                 .api,
-            "openrouter-images"
+            "openrouter-chat-images"
         );
 
         let _ = std::fs::remove_file(agent_dir().join("models-store.json"));

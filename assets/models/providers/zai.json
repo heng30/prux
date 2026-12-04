@@ -15,7 +15,7 @@
       "cacheRead": 0.11,
       "cacheWrite": 0
     },
-    "contextWindow": 204800,
+    "contextWindow": 202752,
     "maxTokens": 131072,
     "compat": {
       "supportsStore": false,
@@ -43,7 +43,7 @@
       "cacheRead": 0.24,
       "cacheWrite": 0
     },
-    "contextWindow": 200000,
+    "contextWindow": 202752,
     "maxTokens": 131072,
     "compat": {
       "supportsStore": false,
@@ -263,9 +263,9 @@
       "image"
     ],
     "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
+      "input": 1.4,
+      "output": 4.4,
+      "cacheRead": 0.26,
       "cacheWrite": 0
     },
     "contextWindow": 1000000,

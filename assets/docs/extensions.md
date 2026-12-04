@@ -891,7 +891,7 @@ core::extensions::register_extension(Echo);
 
 ## 协议实现（图片与分类器）
 
-内置的图片生成 / 分类器协议只有 `openrouter-images` 与 `typesafe-system-one`；
+内置的图片生成 / 分类器协议只有 `openrouter-images`、`openrouter-chat-images` 与 `typesafe-system-one`；
 扩展可以注册自己的 `api` 名（条目与实现一起给出，`api` 名只写一遍）：
 
 ```rust

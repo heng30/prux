@@ -10,15 +10,15 @@
       "text"
     ],
     "cost": {
-      "input": 0.15,
-      "output": 0.6,
-      "cacheRead": 0.075,
+      "input": 0.33,
+      "output": 0.71,
+      "cacheRead": 0.17,
       "cacheWrite": 0
     },
     "contextWindow": 131072,
     "maxTokens": 65536,
     "compat": {
-      "supportsStrictMode": true
+      "supportsStrictMode": false
     },
     "thinkingLevelMap": {
       "off": null,
@@ -42,15 +42,15 @@
       "text"
     ],
     "cost": {
-      "input": 0.075,
-      "output": 0.3,
-      "cacheRead": 0.0375,
+      "input": 0.17,
+      "output": 0.36,
+      "cacheRead": 0.09,
       "cacheWrite": 0
     },
     "contextWindow": 131072,
     "maxTokens": 65536,
     "compat": {
-      "supportsStrictMode": true
+      "supportsStrictMode": false
     },
     "thinkingLevelMap": {
       "off": null,
@@ -74,15 +74,15 @@
       "text"
     ],
     "cost": {
-      "input": 0.075,
-      "output": 0.3,
-      "cacheRead": 0.0375,
+      "input": 0.17,
+      "output": 0.36,
+      "cacheRead": 0.09,
       "cacheWrite": 0
     },
     "contextWindow": 131072,
     "maxTokens": 65536,
     "compat": {
-      "supportsStrictMode": true
+      "supportsStrictMode": false
     },
     "thinkingLevelMap": {
       "off": null,
@@ -115,7 +115,7 @@
     "contextWindow": 131072,
     "maxTokens": 16384,
     "compat": {
-      "supportsStrictMode": true
+      "supportsStrictMode": false
     },
     "thinkingLevelMap": {
       "off": "none",

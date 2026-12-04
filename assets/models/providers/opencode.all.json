@@ -1,39 +1,5 @@
 [
   {
-    "id": "beam-free",
-    "name": "Beam Free",
-    "api": "openai-completions",
-    "provider": "opencode",
-    "baseUrl": "https://opencode.ai/inference/openai/v1",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "cost": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    "contextWindow": 1048576,
-    "maxTokens": 131072,
-    "compat": {
-      "supportsStore": false,
-      "supportsStrictMode": true,
-      "maxTokensField": "max_tokens"
-    },
-    "thinkingLevelMap": {
-      "off": null,
-      "minimal": null,
-      "low": "low",
-      "medium": "medium",
-      "high": "high",
-      "xhigh": "xhigh",
-      "max": "max"
-    },
-    "type": "chat"
-  },
-  {
     "id": "big-pickle",
     "name": "Big Pickle",
     "api": "openai-completions",
@@ -1024,9 +990,9 @@
       "image"
     ],
     "cost": {
-      "input": 2,
-      "output": 10,
-      "cacheRead": 0.1,
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.2,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
@@ -1064,9 +1030,9 @@
       "image"
     ],
     "cost": {
-      "input": 2,
-      "output": 10,
-      "cacheRead": 0.1,
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.2,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
@@ -2740,42 +2706,6 @@
     "type": "chat"
   },
   {
-    "id": "kimi-k2.7-code",
-    "name": "Kimi K2.7 Code",
-    "api": "openai-completions",
-    "provider": "opencode",
-    "baseUrl": "https://opencode.ai/inference/openai/v1",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "cost": {
-      "input": 0.95,
-      "output": 4,
-      "cacheRead": 0.19,
-      "cacheWrite": 0
-    },
-    "contextWindow": 262144,
-    "maxTokens": 262144,
-    "compat": {
-      "supportsStore": false,
-      "supportsStrictMode": true,
-      "maxTokensField": "max_tokens"
-    },
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  {
     "id": "kimi-k3",
     "name": "Kimi K3",
     "api": "openai-completions",
@@ -3499,13 +3429,69 @@
   },
   {
     "type": "classifier",
+    "id": "gemini-decision-1",
+    "name": "Gemini Decision 1",
+    "api": "typesafe-system-one",
+    "provider": "opencode",
+    "baseUrl": "https://opencode.ai/inference/systemone/v1",
+    "input": [
+      "text",
+      "image"
+    ],
+    "cost": {
+      "input": 0.1,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 262144,
+    "compat": {
+      "imageInput": "state-image-urls",
+      "sendImageOptInHeader": false
+    }
+  },
+  {
+    "type": "classifier",
+    "id": "gpt-6-luna-decision",
+    "name": "GPT-6 Luna Decision",
+    "api": "typesafe-system-one",
+    "provider": "opencode",
+    "baseUrl": "https://opencode.ai/inference/systemone/v1",
+    "input": [
+      "text",
+      "image"
+    ],
+    "cost": {
+      "input": 0.1,
+      "output": 0,
+      "cacheRead": 0.01,
+      "cacheWrite": 0.125,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 0.2,
+          "output": 0,
+          "cacheRead": 0.02,
+          "cacheWrite": 0.25
+        }
+      ]
+    },
+    "contextWindow": 922000,
+    "compat": {
+      "imageInput": "state-image-urls",
+      "sendImageOptInHeader": false
+    }
+  },
+  {
+    "type": "classifier",
     "id": "jev-1.13",
     "name": "Jev 1.13",
     "api": "typesafe-system-one",
     "provider": "opencode",
     "baseUrl": "https://opencode.ai/inference/systemone/v1",
     "input": [
-      "text"
+      "text",
+      "image"
     ],
     "cost": {
       "input": 0.042,
@@ -3513,7 +3499,11 @@
       "cacheRead": 0,
       "cacheWrite": 0
     },
-    "contextWindow": 32000
+    "contextWindow": 64000,
+    "compat": {
+      "imageInput": "state-image-urls",
+      "sendImageOptInHeader": false
+    }
   },
   {
     "type": "classifier",
@@ -3523,7 +3513,8 @@
     "provider": "opencode",
     "baseUrl": "https://opencode.ai/inference/systemone/v1",
     "input": [
-      "text"
+      "text",
+      "image"
     ],
     "cost": {
       "input": 0,
@@ -3531,6 +3522,33 @@
       "cacheRead": 0,
       "cacheWrite": 0
     },
-    "contextWindow": 32000
+    "contextWindow": 64000,
+    "compat": {
+      "imageInput": "state-image-urls",
+      "sendImageOptInHeader": false
+    }
+  },
+  {
+    "type": "classifier",
+    "id": "jev-1.14",
+    "name": "Jev 1.14",
+    "api": "typesafe-system-one",
+    "provider": "opencode",
+    "baseUrl": "https://opencode.ai/inference/systemone/v1",
+    "input": [
+      "text",
+      "image"
+    ],
+    "cost": {
+      "input": 0.042,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 64000,
+    "compat": {
+      "imageInput": "state-image-urls",
+      "sendImageOptInHeader": false
+    }
   }
 ]

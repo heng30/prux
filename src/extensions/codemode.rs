@@ -14,12 +14,11 @@ use super::{
     util::{notify_text, value_text},
 };
 use crate::{
-    core::extensions::CommandHost,
     core::{
         auth,
         extensions::{
-            Extension, ExtensionCommand, ExtensionMode, ExtensionSetting, ExtensionTool,
-            GrammarSampling, SubcommandDef, ToolExecCtx, ToolExposure, ToolLoadout,
+            CommandHost, Extension, ExtensionCommand, ExtensionMode, ExtensionSetting,
+            ExtensionTool, GrammarSampling, SubcommandDef, ToolExecCtx, ToolExposure, ToolLoadout,
             ToolLoadoutChanges, UiNotifyLevel,
         },
         model_resolver,
@@ -28,9 +27,10 @@ use crate::{
             self, AgentMessage, ClassifierContext, ImageContent, ImageOptions, ModelConfig,
             ModelType, Usage, usage::combine_usage,
         },
+        session_manager::Session,
         tools::{ToolError, ToolResult, ToolResultAttachment},
     },
-    extensions::tool_search,
+    extensions::{tool_search, util::session_id_of},
     modes::tui::handlers::register_host_command,
     utils::{output_files, truncate},
 };
@@ -104,6 +104,22 @@ static CODEMODE_FACTORY: ExtensionFactory = ExtensionFactory {
     priority: PRIORITY_CODEMODE,
     make: || -> Arc<dyn Extension> { Arc::new(Codemode) },
 };
+
+/// 当前会话 id 的进程级草稿（`models.*` 用它给 provider 带会话路由头）。
+///
+/// 由 `on_session_start` / `on_session_id` / `on_session_switched` 写入，口径同 hardware 扩展。
+fn session_slot() -> &'static StdMutex<Option<String>> {
+    static SLOT: StdMutex<Option<String>> = StdMutex::new(None);
+    &SLOT
+}
+
+/// 当前会话 id；无会话（或尚未落盘）时为 `None`。
+fn session_id() -> Option<String> {
+    session_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
 
 /// `codemode` 扩展本体（无状态：脚本状态全在沙箱与 `store` 里）。
 pub struct Codemode;
@@ -197,9 +213,21 @@ impl Extension for Codemode {
         })
     }
 
-    /// 会话切换：清掉上一个会话的 `store()` 快照（新会话在下次 `on_session_start` 重建）。
-    fn on_session_switched(&self, _session_path: Option<&str>, _messages: &[AgentMessage]) {
+    /// 会话建立：记下会话 id，`models.*` 的一次性请求要靠它做路由亲和。
+    fn on_session_start(&self, _cwd: &str, _messages: &[AgentMessage], session: Option<&Session>) {
+        *session_slot().lock().unwrap_or_else(|e| e.into_inner()) =
+            session.map(|s| s.session_id.clone());
+    }
+
+    /// 会话 id 已知时刻（`/new` 尚未落盘也有）。
+    fn on_session_id(&self, session_id: &str) {
+        *session_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(session_id.to_string());
+    }
+
+    /// 会话切换：清掉上一个会话的 `store()` 快照（新会话在下次 `on_session_start` 重建），并改记新会话 id。
+    fn on_session_switched(&self, session_path: Option<&str>, _messages: &[AgentMessage]) {
         store::reset();
+        *session_slot().lock().unwrap_or_else(|e| e.into_inner()) = session_id_of(session_path);
     }
 
     /// `/extension` 面板里的设置项：`mode` 与 `inlineBudget`（见 [`config`]）。
@@ -461,7 +489,12 @@ impl Host {
     /// 未知模型与参数错误抛错，provider 侧失败不抛（结果里 `stopReason == "error"`）。
     /// 用量并入 codemode 结果（计入会话成本），调用本身也记入 `details.modelCalls`。
     async fn classify(&self, args: &[Value]) -> Result<Value, String> {
-        let model = resolve_model_call(MODELS_CLASSIFY, ModelType::Classifier, args.first())?;
+        let model = resolve_model_call(
+            MODELS_CLASSIFY,
+            ModelType::Classifier,
+            args.first(),
+            session_id(),
+        )?;
         let context = classifier_context_arg(args.get(1))?;
 
         let index = self.begin_model_call(MODELS_CLASSIFY, &model_ref(&model));
@@ -486,7 +519,12 @@ impl Host {
     /// provider 侧失败不抛（`stopReason == "error"`）；用量并入 codemode 结果。
     /// 返回的图片张数记进 [`ModelGlobalsState::generated_images`]，供脚本未展示时补提示。
     async fn generate_images(&self, args: &[Value]) -> Result<Value, String> {
-        let model = resolve_model_call(MODELS_GENERATE_IMAGES, ModelType::Image, args.first())?;
+        let model = resolve_model_call(
+            MODELS_GENERATE_IMAGES,
+            ModelType::Image,
+            args.first(),
+            session_id(),
+        )?;
         let input = images_context_arg(args.get(1))?;
         let options = images_options_arg(args.get(2))?;
 
@@ -627,10 +665,13 @@ fn describe_script_value(value: Option<&Value>) -> String {
 /// 不限类型的查找会拿到 chat，然后必然报类型不符）。
 ///
 /// 参数不是模型对象、未知模型、类型不符都返回 `Err`（消息即脚本收到的 Error），文案里带上 `getAvailableOfType` 的指引。
+///
+/// `session_id` 透传给 [`model_resolver::configured_model_of_type`]：opencode 系 provider 缺会话头会直接 400。
 fn resolve_model_call(
     global: &str,
     kind: ModelType,
     value: Option<&Value>,
+    session_id: Option<String>,
 ) -> Result<ModelConfig, String> {
     let type_name = kind.as_str();
     let list_hint = format!(
@@ -657,7 +698,9 @@ fn resolve_model_call(
         ));
     };
 
-    if let Ok(model) = model_resolver::configured_model_of_type(provider, id, kind, None, None) {
+    if let Ok(model) =
+        model_resolver::configured_model_of_type(provider, id, kind, None, session_id)
+    {
         return Ok(model);
     }
 
@@ -1995,6 +2038,7 @@ mod tests {
                 "apiKey": "sk-secret",
                 "headers": { "authorization": "Bearer sk-secret" },
             })),
+            None,
         )
         .unwrap();
         assert_eq!(model.provider, "typesafe");
@@ -2010,6 +2054,7 @@ mod tests {
             MODELS_CLASSIFY,
             ModelType::Classifier,
             Some(&json!({ "provider": "typesafe" })),
+            None,
         )
         .unwrap_err();
         assert!(
@@ -2022,6 +2067,7 @@ mod tests {
             MODELS_CLASSIFY,
             ModelType::Classifier,
             Some(&json!({ "provider": "typesafe", "id": "nope" })),
+            None,
         )
         .unwrap_err();
         assert!(
@@ -2034,6 +2080,7 @@ mod tests {
             MODELS_GENERATE_IMAGES,
             ModelType::Image,
             Some(&json!({ "provider": "typesafe", "id": "jev-latest" })),
+            None,
         )
         .unwrap_err();
         assert!(
@@ -2041,7 +2088,8 @@ mod tests {
             "{err}"
         );
 
-        let err = resolve_model_call(MODELS_CLASSIFY, ModelType::Classifier, None).unwrap_err();
+        let err =
+            resolve_model_call(MODELS_CLASSIFY, ModelType::Classifier, None, None).unwrap_err();
         assert!(err.contains("got undefined"), "{err}");
     }
 

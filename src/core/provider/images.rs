@@ -1,7 +1,11 @@
 //! 图片生成：一次性（非流式）请求。
 //!
-//! 目前唯一内置的协议实现是 `openrouter-images` 。走 OpenRouter 的 chat completions 端点，
-//! 请求体用 `modalities` 声明要图，生成的图片从 `choices[0].message.images[].image_url` 的 `data:` URL 里剥出 base64。
+//! 内置两个协议实现：
+//!
+//! - `openrouter-chat-images`：走 OpenRouter 的 chat completions 端点，请求体用 `modalities` 声明要图，
+//!   生成的图片从 `choices[0].message.images[].image_url` 的 `data:` URL 里剥出 base64；
+//! - `openrouter-images`：走 OpenRouter 的 `POST <baseUrl>/images` 端点，只在该端点提供的图片模型用，
+//!   生成的图片从 `data[].b64_json` 取（`media_type` 缺省时按失败处理）。
 //!
 //! 失败永不抛错：由 [`super::generate_images`] 把错误转成 `stop_reason: "error"` 的结果
 
@@ -45,7 +49,7 @@ pub enum ImageContent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantImages {
-    /// 实际使用的协议实现（如 openrouter-images）。
+    /// 实际使用的协议实现（如 openrouter-chat-images）。
     pub api: String,
     /// 提供方标识（如 openrouter）。
     pub provider: String,
@@ -88,11 +92,11 @@ impl ImageOptions {
     }
 }
 
-/// `openrouter-images` 协议实现：一次非流式 chat completions 请求。
+/// `openrouter-chat-images` 协议实现：一次非流式 chat completions 请求。
 ///
 /// 失败返回 `Err`（由 [`super::generate_images`] 转成 error 结果）；
 /// 只有拿到 2xx 响应并解析成功才返回 `Ok`。
-pub(crate) async fn generate_openrouter_images(
+pub(crate) async fn generate_openrouter_chat_images(
     model: &ModelConfig,
     input: &[ImageContent],
     options: &ImageOptions,
@@ -104,7 +108,7 @@ pub(crate) async fn generate_openrouter_images(
         )));
     }
 
-    let body = build_body(model, input, options);
+    let body = build_chat_body(model, input, options);
     let client = http::build_client()?;
     let response = send_with_retry(
         || {
@@ -134,11 +138,210 @@ pub(crate) async fn generate_openrouter_images(
     Ok(parse_response(model, &payload))
 }
 
-/// 组装请求体：单条 user 消息（文本 / `image_url` 内容块）+ `modalities`。
+/// `openrouter-images` 协议实现：OpenRouter 的 `POST <baseUrl>/images` 端点。
+///
+/// 只在该端点提供的图片模型走这里；图生图通过 `input_references` 传图。
+/// 按次计费（每张完成的图算钱），所以不自动重试（与上游同口径）。
+pub(crate) async fn generate_openrouter_images(
+    model: &ModelConfig,
+    input: &[ImageContent],
+    options: &ImageOptions,
+) -> Result<AssistantImages> {
+    if model.api_key.is_empty() {
+        return Err(Error::msg(format!(
+            "Provider is not configured: {}",
+            model.provider
+        )));
+    }
+
+    let body = build_images_body(model, input, options)?;
+    let client = http::build_client()?;
+    let response = client
+        .post(images_endpoint(model))
+        .header("Content-Type", "application/json")
+        .bearer_auth(&model.api_key)
+        .headers(provider_extra_headers(model))
+        .timeout(Duration::from_millis(MAX_TIMEOUT_MS))
+        .body(body)
+        .send()
+        .await?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(Error::ProviderStatus {
+            status,
+            body: truncate_for_error(&text),
+        });
+    }
+
+    let payload: Value = response.json().await.map_err(Error::from)?;
+    Ok(parse_images_response(model, &payload))
+}
+
+/// `/images` 端点 URL：`baseUrl` 去掉尾斜杠，再拼 `images`（与上游 `new URL("images", base)` 同义）。
+fn images_endpoint(model: &ModelConfig) -> String {
+    let base = model.base_url.trim_end_matches('/');
+    let base = base.strip_suffix("/chat/completions").unwrap_or(base);
+    format!("{base}/images")
+}
+
+/// 组装 `/images` 请求体：`prompt` 必需，可选 `aspect_ratio` / `resolution` / `input_references`。
+///
+/// 没有文本提示词时报错（端点会拒绝）；参考图用 `data:` URL。
+fn build_images_body(
+    model: &ModelConfig,
+    input: &[ImageContent],
+    options: &ImageOptions,
+) -> Result<String> {
+    let mut prompt_parts: Vec<String> = Vec::new();
+    let mut references: Vec<Value> = Vec::new();
+    for item in input {
+        match item {
+            ImageContent::Text { text } => prompt_parts.push(sanitize_surrogates(text)),
+            ImageContent::Image { data, mime_type } => references.push(json!({
+                "type": "image_url",
+                "image_url": { "url": format!("data:{mime_type};base64,{data}") },
+            })),
+        }
+    }
+    let prompt = prompt_parts.join("\n\n").trim().to_string();
+    if prompt.is_empty() {
+        return Err(Error::msg(
+            "Image generation request requires a text prompt",
+        ));
+    }
+
+    let mut body = json!({
+        "model": model.model_id,
+        "prompt": prompt,
+        "response_format": "b64_json",
+    });
+    if let Some(aspect_ratio) = options.aspect_ratio.as_deref() {
+        body["aspect_ratio"] = json!(aspect_ratio);
+    }
+    if let Some(size) = options.size.as_deref() {
+        body["resolution"] = json!(size);
+    }
+    if !references.is_empty() {
+        body["input_references"] = Value::Array(references);
+    }
+    Ok(body.to_string())
+}
+
+/// 解析 `/images` 响应：`data[].b64_json` + `media_type`（或 `data:` URL）。
+///
+/// 结构不对 / 没有图片 / 图片缺 `media_type` 都作失败结果（不给图乱猜 MIME）。
+fn parse_images_response(model: &ModelConfig, payload: &Value) -> AssistantImages {
+    let mut usage = None;
+    if let Some(raw_usage) = payload.get("usage") {
+        let (mut parsed, image_tokens) = parse_usage(raw_usage);
+        compute_cost(&mut parsed, model.cost.as_ref());
+        apply_image_output_rate(&mut parsed, model.cost.as_ref(), image_tokens);
+        // `POST /images` 可能直接报 `usage.cost`（没有 `is_byok`），有就采信。
+        apply_reported_cost(&mut parsed, Some(raw_usage));
+        usage = Some(parsed);
+    }
+
+    let failure = |message: String| AssistantImages {
+        api: model.api.clone(),
+        provider: model.provider.clone(),
+        model: model.model_id.clone(),
+        output: Vec::new(),
+        response_id: payload
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        usage: usage.clone(),
+        stop_reason: "error".to_string(),
+        error_message: Some(message),
+        timestamp: now_ms(),
+    };
+
+    if let Some(err) = payload.get("error") {
+        let message = err
+            .get("message")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or_else(|| {
+                err.get("code")
+                    .map(|code| format!("Provider error ({})", code_text(code)))
+            })
+            .unwrap_or_else(|| err.to_string());
+        return failure(message);
+    }
+
+    let Some(items) = payload.get("data").and_then(|v| v.as_array()) else {
+        return failure("Provider returned an unexpected response".to_string());
+    };
+    if items.is_empty() {
+        return failure("Provider returned no images".to_string());
+    }
+
+    let mut output = Vec::new();
+    for item in items {
+        let Some(b64) = item.get("b64_json").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if b64.is_empty() {
+            continue;
+        }
+        if let Some((mime_type, data)) = parse_data_url(b64) {
+            output.push(ImageContent::Image {
+                data: data.to_string(),
+                mime_type: mime_type.to_string(),
+            });
+            continue;
+        }
+        // 端点判断不出格式时不给 `media_type`：猜一个就是给图贴错标签
+        let mime_type = item
+            .get("media_type")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or_default();
+        if mime_type.is_empty() {
+            return failure("Provider returned an image without a media type".to_string());
+        }
+        output.push(ImageContent::Image {
+            data: b64.to_string(),
+            mime_type: mime_type.to_string(),
+        });
+    }
+
+    if output.is_empty() {
+        return failure("Provider returned no inline image data".to_string());
+    }
+
+    AssistantImages {
+        api: model.api.clone(),
+        provider: model.provider.clone(),
+        model: model.model_id.clone(),
+        output,
+        response_id: payload
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        usage,
+        stop_reason: "stop".to_string(),
+        error_message: None,
+        timestamp: now_ms(),
+    }
+}
+
+/// 错误码转文本：字符串原样、数字去尾 `.0`。
+fn code_text(code: &Value) -> String {
+    match code {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// 组装 chat completions 请求体：单条 user 消息（文本 / `image_url` 内容块）+ `modalities`。
 ///
 /// `modalities` 含 `text` 的条件是目录 `output` 里有 `text`（该模型除图片外还能返回文本）。
 /// `options` 非空时附带 `image_config`（策略同上游：字段名 `aspect_ratio` / `image_size`）。
-fn build_body(model: &ModelConfig, input: &[ImageContent], options: &ImageOptions) -> String {
+fn build_chat_body(model: &ModelConfig, input: &[ImageContent], options: &ImageOptions) -> String {
     let content: Vec<Value> = input
         .iter()
         .map(|item| match item {
@@ -453,7 +656,7 @@ mod tests {
                 assert_eq!(result.stop_reason, "stop");
                 assert_eq!(result.error_message, None);
                 assert_eq!(result.response_id.as_deref(), Some("gen_1"));
-                assert_eq!(result.api, "openrouter-images");
+                assert_eq!(result.api, "openrouter-chat-images");
                 assert_eq!(result.provider, "openrouter");
                 assert_eq!(
                     result.output,
@@ -486,6 +689,83 @@ mod tests {
         });
     }
 
+    /// `openrouter-images`（`POST <baseUrl>/images`）：请求体形状 + `b64_json` 解析。
+    #[test]
+    fn images_endpoint_sends_prompt_and_parses_b64_json() {
+        run_net_test(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async {
+                let body = r#"{"id":"img_1","data":[{"b64_json":"AAAA","media_type":"image/png"}],
+                    "usage":{"prompt_tokens":10,"completion_tokens":0,"cost":0.04}}"#;
+                let (base, handle) = mock_json_server(200, body).await;
+                let model = image_model(&base, "black-forest-labs/flux.2-flex");
+                assert_eq!(model.api, "openrouter-images");
+
+                let result = super::super::generate_images(
+                    &model,
+                    &[ImageContent::Text {
+                        text: "a cat".into(),
+                    }],
+                    &ImageOptions {
+                        aspect_ratio: Some("16:9".into()),
+                        size: Some("2K".into()),
+                    },
+                )
+                .await;
+
+                let request = handle.await.unwrap();
+                assert!(request.starts_with("POST /images "), "{request}");
+                assert!(request.contains("\"prompt\":\"a cat\""), "{request}");
+                assert!(
+                    request.contains("\"response_format\":\"b64_json\""),
+                    "{request}"
+                );
+                assert!(request.contains("\"aspect_ratio\":\"16:9\""), "{request}");
+                assert!(request.contains("\"resolution\":\"2K\""), "{request}");
+
+                assert_eq!(result.stop_reason, "stop");
+                assert_eq!(result.response_id.as_deref(), Some("img_1"));
+                assert_eq!(
+                    result.output,
+                    vec![ImageContent::Image {
+                        data: "AAAA".into(),
+                        mime_type: "image/png".into()
+                    }]
+                );
+                assert_eq!(result.usage.unwrap().cost.total, 0.04);
+            });
+        });
+    }
+
+    /// `/images` 端点缺 `media_type` 时不猜 MIME，整次生成报错。
+    #[test]
+    fn images_endpoint_fails_without_a_media_type() {
+        run_net_test(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async {
+                let body = r#"{"data":[{"b64_json":"AAAA"}]}"#;
+                let (base, handle) = mock_json_server(200, body).await;
+                let model = image_model(&base, "black-forest-labs/flux.2-flex");
+
+                let result = super::super::generate_images(
+                    &model,
+                    &[ImageContent::Text {
+                        text: "a cat".into(),
+                    }],
+                    &ImageOptions::default(),
+                )
+                .await;
+                handle.await.unwrap();
+
+                assert_eq!(result.stop_reason, "error");
+                assert_eq!(
+                    result.error_message.as_deref(),
+                    Some("Provider returned an image without a media type")
+                );
+            });
+        });
+    }
+
     /// 只出图的模型（目录 `output: ["image"]`）不发 text 模态。
     #[test]
     fn image_only_model_requests_image_modality() {
@@ -493,7 +773,9 @@ mod tests {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(async {
                 let (base, handle) = mock_json_server(200, r#"{"choices":[{"message":{}}]}"#).await;
-                let model = image_model(&base, "black-forest-labs/flux.2-flex");
+                let mut model = image_model(&base, "google/gemini-3-pro-image");
+                // 目录里 chat 图片模型都兼出文本，这里只测「没有 text 模态」的分支
+                model.output = vec!["image".to_string()];
                 let result = super::super::generate_images(
                     &model,
                     &[ImageContent::Image {
@@ -524,7 +806,7 @@ mod tests {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(async {
                 let (base, handle) = mock_json_server(200, r#"{"choices":[{"message":{}}]}"#).await;
-                let model = image_model(&base, "black-forest-labs/flux.2-flex");
+                let model = image_model(&base, "google/gemini-3-pro-image");
                 let _ = super::super::generate_images(
                     &model,
                     &[ImageContent::Text { text: "x".into() }],
@@ -551,7 +833,7 @@ mod tests {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(async {
                 let (base, handle) = mock_json_server(200, r#"{"choices":[{"message":{}}]}"#).await;
-                let model = image_model(&base, "black-forest-labs/flux.2-flex");
+                let model = image_model(&base, "google/gemini-3-pro-image");
                 let _ = super::super::generate_images(
                     &model,
                     &[ImageContent::Text { text: "x".into() }],
@@ -573,7 +855,7 @@ mod tests {
             rt.block_on(async {
                 let (base, _handle) =
                     mock_json_server(400, r#"{"error":{"message":"bad model"}}"#).await;
-                let model = image_model(&base, "black-forest-labs/flux.2-flex");
+                let model = image_model(&base, "google/gemini-3-pro-image");
                 let result = super::super::generate_images(
                     &model,
                     &[ImageContent::Text { text: "x".into() }],

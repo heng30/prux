@@ -2475,16 +2475,17 @@ impl Agent {
             "eai_again",
             "upstream connect",
             "upstream_stream_read_error",
+            "upstream sse stream failed",
             "reset before headers",
             "socket hang up",
             "stream was interrupted",
             "http/2 stream failed",
             "stream disconnected before completion",
+            "malformed_response",
             "pending stream has been canceled",
             "timed out",
             "timeout",
             "terminated",
-            // websocket 传输
             "websocket closed",
             "websocket error",
             "subscription_sharing_usage_unavailable",
@@ -3360,6 +3361,7 @@ impl Agent {
             "too many tokens",
             "token limit exceeded",
             "tokens exceeded",
+            "decoded body exceeds",
         ];
         OVERFLOW.iter().any(|p| m.contains(p))
     }

@@ -172,19 +172,24 @@ fn detect_inner() -> CapsInner {
         let true_color = match env_override("PRUX_TRUE_COLOR") {
             Some(v) => v,
             None => {
-                // COLORTERM=truecolor/24bit 或常见现代终端（Rex / Orca 靠 TERM_PROGRAM 识别）
                 let term = std::env::var("TERM").unwrap_or_default();
-                std::env::var("COLORTERM")
-                    .map(|c| c.contains("truecolor") || c.contains("24bit"))
-                    .unwrap_or(false)
-                    || term.ends_with("-direct")
-                    || term.contains("kitty")
-                    || term.contains("ghostty")
-                    || term.contains("wezterm")
-                    || term.contains("alacritty")
-                    || std::env::var("TERM_PROGRAM").is_ok_and(|p| {
-                        p.eq_ignore_ascii_case("rex") || p.eq_ignore_ascii_case("orca")
-                    })
+                // GNU screen 丢掉 24bit 色，继承来的 COLORTERM 会骗过下面那串探测
+                if term.starts_with("screen") {
+                    false
+                } else {
+                    // COLORTERM=truecolor/24bit 或常见现代终端（Rex / Orca 靠 TERM_PROGRAM 识别）
+                    std::env::var("COLORTERM")
+                        .map(|c| c.contains("truecolor") || c.contains("24bit"))
+                        .unwrap_or(false)
+                        || term.ends_with("-direct")
+                        || term.contains("kitty")
+                        || term.contains("ghostty")
+                        || term.contains("wezterm")
+                        || term.contains("alacritty")
+                        || std::env::var("TERM_PROGRAM").is_ok_and(|p| {
+                            p.eq_ignore_ascii_case("rex") || p.eq_ignore_ascii_case("orca")
+                        })
+                }
             }
         };
 

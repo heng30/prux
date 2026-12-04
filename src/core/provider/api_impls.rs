@@ -1,6 +1,6 @@
 //! 扩展注册的协议实现（图片生成 / 分类器）。
 //!
-//! 内置实现只有 `openrouter-images`（图片）与 `typesafe-system-one`（分类器），
+//! 内置实现有 `openrouter-chat-images` / `openrouter-images`（图片）与 `typesafe-system-one`（分类器），
 //! 扩展可以为**自定义 api 名**注册实现，目录条目（`models.json` 自定义条目，
 //! 或扩展经 `Extension::virtual_models()` 注册的 image / classifier 条目）声明同名 `api` 后即走该实现。
 //! 扩展自注册条目时用 [`crate::core::virtual_models::VirtualModelDefinition::with_image_impl`] /

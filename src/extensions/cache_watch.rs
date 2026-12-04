@@ -469,8 +469,8 @@ mod tests {
         reset();
         drain_ui();
 
-        // 目录里 anthropic/claude-sonnet-4-5 的 short 档 TTL 是 300s：伪造 400s 前的写入
-        let model = "claude-sonnet-4-5";
+        // 目录里 anthropic/claude-sonnet-5 的 short 档 TTL 是 300s：伪造 400s 前的写入
+        let model = "claude-sonnet-5";
         assert!(
             cache_ttl_ms("anthropic", model) == Some(300_000),
             "目录应给出 300s 的 short TTL"
@@ -507,7 +507,7 @@ mod tests {
         reset();
         drain_ui();
 
-        let model = "claude-sonnet-4-5";
+        let model = "claude-sonnet-5";
         lock().last_write = Some(CacheStamp {
             provider: "anthropic".to_string(),
             model: model.to_string(),

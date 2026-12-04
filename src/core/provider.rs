@@ -1002,7 +1002,7 @@ pub async fn simple_completion(
 
 /// 图片生成入口（一次性非流式）：按 [`ModelConfig::api`] 路由到图片协议实现。
 ///
-/// 分发顺序：**扩展经 [`api_impls`] 注册的实现** → 内置实现（`openrouter-images`）。
+/// 分发顺序：**扩展经 [`api_impls`] 注册的实现** → 内置实现（`openrouter-chat-images`、`openrouter-images`）。
 /// **失败永不抛错**——模型类型不对、协议未实现、缺凭据、网络/HTTP/解析失败，
 /// 都返回 `stop_reason == "error"` + `error_message` 的结果。
 /// 图片模型取自目录的 `type: image` 条目（如 openrouter 的 FLUX / gemini-image），
@@ -1030,6 +1030,9 @@ pub async fn generate_images(
         implementation.generate(model, input, options).await
     } else {
         match model.api.as_str() {
+            "openrouter-chat-images" => {
+                images::generate_openrouter_chat_images(model, input, options).await
+            }
             "openrouter-images" => images::generate_openrouter_images(model, input, options).await,
             other => Err(Error::msg(format!(
                 "provider {} does not support image generation (api: {})",

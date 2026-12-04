@@ -65,7 +65,8 @@
 | `openai-responses` | OpenAI Responses |
 | `anthropic-messages` | Anthropic Messages |
 | `google-generative-ai` | Google Generative AI |
-| `openrouter-images` | OpenRouter 图片生成（一次性非流式，见下方「图片生成」） |
+| `openrouter-chat-images` | OpenRouter 的 chat completions 图片生成（一次性非流式，见下方「图片生成」） |
+| `openrouter-images` | OpenRouter 的 `POST <baseUrl>/images` 图片生成（只在该端点提供的模型，一次性非流式） |
 | `typesafe-system-one` | TypeSafe System One 分类器（一次性非流式，见下方「分类器」） |
 
 `api` 可在 provider 级设置（默认为该 provider 全部模型），也可在每个模型上单独覆盖。
@@ -75,14 +76,15 @@
 ### 图片生成
 
 目录里 `type: "image"` 的条目（如 openrouter 的 FLUX / `google/gemini-3-pro-image`）
-只用于图片生成，不会出现在 `/model` 选择器里；它们的 `api` 在目录里**显式写成** `openrouter-images`
-（prux 没有按 `type` 推断的默认：缺 `api` 的条目一律当 `openai-completions`，发图片请求会报
-`does not support image generation`），也可以是扩展注册的图片协议实现。
+只用于图片生成，不会出现在 `/model` 选择器里；它们的 `api` 在目录里**显式写成**
+`openrouter-images`（`POST <baseUrl>/images`）或 `openrouter-chat-images`（chat completions），
+按模型支持的端点而定（prux 没有按 `type` 推断的默认：缺 `api` 的条目一律当 `openai-completions`，
+发图片请求会报 `does not support image generation`），也可以是扩展注册的图片协议实现。
 调用方式见 [sdk.md](sdk.md#图片生成)：`find_model_of_type(provider, id, ModelType::Image)`
 取条目 → `model_config_from_entry` → `provider::generate_images`。
 
 `models.json` 里的自定义条目也可以声明 `"type": "image"` 与 `"output"`（原样透传），
-`api` 为 `openrouter-images` 或扩展注册的实现即可走同一条路径。
+`api` 为 `openrouter-images`、`openrouter-chat-images` 或扩展注册的实现即可走同一条路径。
 
 ### 分类器
 
