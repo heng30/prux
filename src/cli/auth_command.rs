@@ -12,9 +12,11 @@
 use crate::{
     cli::auth_login,
     core::{
-        auth::{ensure_oauth_valid, list_auth_types, read_auth_entry, read_oauth_credential},
+        auth::{
+            ensure_oauth_valid, list_auth_types, read_available_credential, read_oauth_credential,
+        },
         login_registry::LOGIN_PROVIDERS,
-        model_resolver::{find_model, is_known_provider, parse_model_arg},
+        model_resolver::{self, find_model, is_known_provider, parse_model_arg},
     },
     utils::time::now_ms,
 };
@@ -309,7 +311,7 @@ fn run_check(cmd: &AuthCommand) -> i32 {
 
     // --credentials：ready 时附带凭据。oauth 分支已带刷新后的 token，仅在缺省时读 entry；取不到则降级为 not_ready。
     if cmd.credentials && result.status == "ready" && result.credential.is_none() {
-        match read_auth_entry(&result.provider) {
+        match read_available_credential(&result.provider) {
             Some((_, token)) => result.credential = Some(token),
             None => {
                 result = CheckResult {
@@ -400,7 +402,7 @@ fn check_provider_auth(provider: &str, no_refresh: bool) -> CheckResult {
             credential: None,
         };
     }
-    let Some((cred_type, token)) = read_auth_entry(provider) else {
+    let Some((cred_type, token)) = read_available_credential(provider) else {
         return CheckResult {
             status: "not_ready",
             provider: provider.to_string(),
@@ -566,6 +568,16 @@ fn resolve_credential_for_print(
         } else {
             vec![(p.to_string(), None)]
         }
+    } else if let Some(m) = model {
+        // `--model` 没带 provider 前缀：从模型反推 provider。不能只看 auth.json 的条目——
+        // 凭据也可能来自 API key 环境变量或 models.json 的 `apiKey`，那些 provider 不会出现在
+        // auth.json 里，过去会直接报 `Model "..." not found`。
+        let resolved = resolve_provider_from_model(m)?;
+        // 与显式 --provider 路径同一句文案：模型不存在时先报模型，而不是「没有可用凭据」
+        find_model(&resolved, model_name(m)).map_err(|_| {
+            format!("Model \"{m}\" not found. Use --list-models to see available models.")
+        })?;
+        vec![(resolved, Some(m.to_string()))]
     } else {
         let mut out = Vec::new();
         for (pid, _) in &credential_types {
@@ -601,7 +613,7 @@ fn resolve_credential_for_print(
     // 按凭据类型过滤并取值（对齐 pi：api_key 跳过 oauth；bearer_token 只要 oauth）
     let mut credentials: Vec<(String, String)> = Vec::new();
     for (pid, _) in &candidates {
-        let Some((cred_type, token)) = read_auth_entry(pid) else {
+        let Some((cred_type, token)) = read_available_credential(pid) else {
             continue;
         };
         let want_oauth = kind == AuthCommandKind::BearerToken;
@@ -621,7 +633,7 @@ fn resolve_credential_for_print(
             let pid = candidates.first().map(|(p, _)| p.clone());
             let type_mismatch = |expected: &str| {
                 pid.as_ref()
-                    .and_then(|p| read_auth_entry(p))
+                    .and_then(|p| read_available_credential(p))
                     .map(|(t, _)| t != expected)
                     .unwrap_or(false)
             };
@@ -656,6 +668,42 @@ fn resolve_credential_for_print(
                 .map(|(p, _)| p.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
+        )),
+    }
+}
+
+/// 从 `--model` 反推 provider：`provider/model` 前缀 > `PRUX_PROVIDER` > 在有凭据的已知 provider 里
+/// 唯一命中该模型 id 的那个。
+///
+/// 都没有时报 `Model "..." not found`（与 `--provider` 路径的模型校验同一句文案）；
+/// 命中多个时报歧义，要求显式给 `--provider`。
+fn resolve_provider_from_model(model: &str) -> Result<String, String> {
+    let (prefix, ..) = parse_model_arg(model);
+    if let Some(p) = prefix {
+        return Ok(p.to_string());
+    }
+    if let Some(p) = std::env::var("PRUX_PROVIDER")
+        .ok()
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(p);
+    }
+
+    let id = model_name(model);
+    let mut matched: Vec<String> = model_resolver::catalog_providers()
+        .into_iter()
+        .filter(|p| is_known_provider(p) && find_model(p, id).is_ok())
+        .filter(|p| read_available_credential(p).is_some())
+        .collect();
+    match matched.len() {
+        1 => Ok(matched.remove(0)),
+        0 => Err(format!(
+            "Model \"{}\" not found. Use --list-models to see available models.",
+            model
+        )),
+        _ => Err(format!(
+            "Multiple configured providers matched ({}). Specify --provider.",
+            matched.join(", ")
         )),
     }
 }
@@ -748,6 +796,30 @@ mod tests {
         for p in ["deepseek", "opencode", "opencode-go", "anthropic"] {
             remove_auth(p).ok();
         }
+    }
+
+    /// `--model` 不带 `--provider` 时，凭据也可能来自 API key 环境变量：
+    /// 过去候选 provider 只从 auth.json 枚举，于是直接报 `Model "..." not found`（pi #12667）。
+    #[test]
+    fn print_api_key_accepts_env_credential_without_provider() {
+        let _lock = AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = crate::test_support::env_key_lock();
+        test_dir();
+        reset_auth();
+        unsafe { std::env::set_var("DEEPSEEK_API_KEY", "sk-env-test") };
+
+        let got = resolve_credential_for_print(
+            AuthCommandKind::ApiKey,
+            None,
+            Some("deepseek/deepseek-flash"),
+        );
+        let unknown =
+            resolve_credential_for_print(AuthCommandKind::ApiKey, None, Some("deepseek/nope-9"));
+
+        unsafe { std::env::remove_var("DEEPSEEK_API_KEY") };
+        assert_eq!(got.unwrap(), "sk-env-test");
+        // 模型不存在时仍先报模型，而不是「没有可用凭据」
+        assert!(unknown.unwrap_err().contains("not found"));
     }
 
     /// 把 `&[&str]` 形式的参数（不含 "auth"）交给 [`parse_auth_command`]（测试便利包装）。

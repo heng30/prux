@@ -2134,6 +2134,52 @@ mod tests {
         assert_eq!(h2.len(), 1);
     }
 
+    /// DeepSeek 中途 prompt 的两种形态：目录声明原生支持（flash）→ 就地发、保住缓存前缀；
+    /// 未声明（v4-pro）→ 并进首部提示词，且只发一条合并后的 system（pi 1.8.0 #12658）。
+    #[test]
+    fn deepseek_mid_convo_system_messages_follow_catalog_compat() {
+        let _ad = crate::test_support::AgentDirGuard::temp();
+        let flash =
+            model_resolver::configured_model("deepseek", "deepseek-flash", None, None).unwrap();
+        let pro =
+            model_resolver::configured_model("deepseek", "deepseek-v4-pro", None, None).unwrap();
+
+        let mut note = AgentMessage::user_text("mid note");
+        note.role = "system".into();
+        let mut note2 = AgentMessage::user_text("second note");
+        note2.role = "system".into();
+        let messages = vec![AgentMessage::user_text("hi"), note, note2];
+
+        fn roles(wire: &[Value]) -> Vec<String> {
+            wire.iter()
+                .filter_map(|m| m["role"].as_str().map(str::to_string))
+                .collect()
+        }
+
+        // flash：首部提示词原样，两条 system 就地留在原位
+        assert_eq!(
+            collapse_mid_convo_system_messages(&messages, "base", &flash),
+            "base"
+        );
+        assert_eq!(
+            roles(&convert_messages(&messages, "base", &flash)),
+            [
+                instruction_role(&flash).to_string(),
+                "user".to_string(),
+                "system".to_string(),
+                "system".to_string()
+            ]
+        );
+
+        // v4-pro：并成一条前置提示词（空行分隔），消息流里不再有中途 system
+        let merged = collapse_mid_convo_system_messages(&messages, "base", &pro);
+        assert_eq!(merged, "base\n\nmid note\n\nsecond note");
+        assert_eq!(
+            roles(&convert_messages(&messages, &merged, &pro)),
+            [instruction_role(&pro).to_string(), "user".to_string()]
+        );
+    }
+
     fn model(supports_image: bool, cost: Option<Value>) -> ModelConfig {
         ModelConfig {
             supports_mid_convo_effort: false,

@@ -200,6 +200,14 @@ OpenRouter / TypeSafe / Vercel AI Gateway / OpenCode Zen 共用，只是 `baseUr
 前提是上游接受该关闭值。请求参数的具体形态由 `compat.thinkingFormat` 决定，见
 [custom-provider.md](custom-provider.md) 的「`thinkingFormat`」一节。
 
+### 思考签名的边界
+
+走 `openai-completions` 协议的模型（含经 OpenRouter、Bifrost 这类网关接入的 Claude）如果回传
+`reasoning_details`，prux 只取其中的思考文本，**不保存也不重放**里面的签名；下一轮把思考发回上游时
+只有 `reasoning_content` 文本。网关要求签名才能续接推理链时，表现是续问答不上前文而不是报错。
+
+思考内容只在**同一 provider + 模型 + api** 之间重放；换模型后旧思考一律不发送。
+
 ## 覆盖内置 provider
 
 只换代理不改模型：

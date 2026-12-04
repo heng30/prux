@@ -299,6 +299,23 @@ pub fn remove_auth(provider: &str) -> Result<()> {
     Ok(())
 }
 
+/// 读取 provider **实际可用**的凭据：(类型, 令牌)。
+///
+/// 依次看 auth.json 条目、API key 环境变量、`models.json` 里的 `apiKey`；后两者都按 `api_key` 计。
+/// 与 [`read_auth_entry`] 的区别：后者只认 auth.json，用来回答「登录过没有」；
+/// 这个函数回答「现在能不能发请求」，供 `auth print-*` / `auth check` 使用。
+pub fn read_available_credential(provider: &str) -> Option<(String, String)> {
+    if let Some(entry) = read_auth_entry(provider) {
+        return Some(entry);
+    }
+    if let Some(key) = resolve_env_api_key(provider).filter(|k| !k.trim().is_empty()) {
+        return Some(("api_key".to_string(), key));
+    }
+    let raw = model_config::provider_config(provider).and_then(|c| c.api_key)?;
+    let key = model_config::resolve_config_value(&raw)?;
+    (!key.trim().is_empty()).then(|| ("api_key".to_string(), key))
+}
+
 /// 列出 auth.json 中有凭据条目的 provider
 pub fn list_auth_providers() -> Vec<String> {
     let v = read_auth_value();

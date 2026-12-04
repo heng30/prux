@@ -12,8 +12,9 @@
 > **本轮进度**：§1 的 1.1 / 1.2 / 1.3 / 1.4 / 1.7 / 1.9 / 1.14 / 1.15 / 1.22 / 1.23 / 1.24 / 1.25 / 1.27、
 > §2 的 2.1 / 2.3 / 2.5 / 2.7、§3 的 3.1 / 3.2 / 3.3 / 3.4 已落码并跑通 `cargo test`，
 > `assets/models/**` 已按 1.8.0 重跑 `make sync-models`；
-> 仍开着的是需要实测或产品决定的四条（1.5 reasoning_details、1.6 DeepSeek 中途 prompt、1.11
-> `auth print-api-key --model`、1.19 xterm 上档字符）与 2.2 的 schema 发布、2.1 的 `subscriptions/listen`。
+> 1.5 / 1.6 / 1.11 / 1.19 已完成实测与决策（1.5 决定不解析 `reasoning_details` 并写进文档；
+> 1.6 实测已符合、加用例锁定；1.11 复现并修掉；1.19 改为按 tmux `extended-keys-format` 门控请求）。
+> 仍开着的只有 2.2 的 schema 发布与 2.1 的 `subscriptions/listen` 尾巴。
 >
 > **收录规则**：只收录 ① prux 已实现功能的 bug 修复/行为变更 ② 1.7.0→1.8.0 区间内 pi 新增的能力。
 > prux 没有、且在 1.7.0 之前就已存在的 pi 能力（llama.cpp provider、Bedrock、Codex WebSocket、
@@ -30,7 +31,8 @@
 | 移除与破坏性变更 | 3.1–3.6 | 6 |
 | 数据面 | 第四节 | 3 组 |
 
-**建议实施顺序**：
+**建议实施顺序**（当时排期；正文标 ✅ 的均已落地，仍开着的只有 1.5 / 1.6 / 1.11 / 1.19 与
+2.2 的 schema 发布、2.1 的 `subscriptions/listen`）：
 
 1. **P0 会把请求打到错端点**：3.1（`openrouter-images` 语义已改名，prux 的实现还是 chat completions，
    而 1.8.0 的目录数据把这名字给了 `POST /images`）、1.1（Google URL-safe 签名被丢）。
@@ -100,7 +102,7 @@ pi 现在压缩后重试；此前被归到可重试错误里原地重试三次�
 
 
 **本次已修**：数据面已由 `make sync-models` 解决：1.8.0 目录里 Groq 四个模型都是 `supportsStrictMode: false`，代码无需改。
-#### 1.5 ⚠️ Claude 经 OpenRouter/Bifrost 的思考签名：prux 根本没解析 `reasoning_details`
+#### 1.5 ✅ Claude 经 OpenRouter/Bifrost 的思考签名：决策为不解析 `reasoning_details`
 
 **pi 1.8.0 Fixed**（#9534、#12615）：`openai-completions` 曾丢掉「只带签名的 `reasoning.text` delta」，
 并把 `index` 不同的连续 `reasoning_details` 合并成一条。
@@ -112,7 +114,16 @@ pi 现在压缩后重试；此前被归到可重试错误里原地重试三次�
 **建议**：先确认是否要走 `reasoning_details`（带 `index` 与 `signature` 的逐条累积）；若不打算支持，
 在 `docs/models.md` 里写明该路径不带签名，别当成已修。
 
-#### 1.6 ⚠️ DeepSeek 中途 prompt 的形态（`deepseek-flash` 就地 / `deepseek-v4-pro` 合并到首条）
+**实测与决策（不实现）**：实测确认 prux 全仓库没有 `reasoning_details`，流的解析只累积
+`reasoning_content` / `reasoning` / `reasoning_text`（`completions.rs:1252-1261`），回放时只按
+`reasoning_content`（`convert_assistant_message`，且要求同 provider + 模型 + api）。所以 pi 那两条
+修复（纯签名 delta 被丢、`index` 不同的条目被合并）在 prux 的代码形状里**不成立**。
+代价是 Claude 经网关接入时签名从不保存也不重放——这需要在 `ContentBlock::Thinking` 上加一个结构化
+签名字段（现在那个 `thinking_signature` 只是记录「字段名叫 reasoning_content」的字符串标记），
+属于跨 provider 的消息模型改动，不在本次同步范围。
+已在 `assets/docs/models.md` 的「思考签名的边界」写明该限制与表现，不当作已修。
+
+#### 1.6 ✅ DeepSeek 中途 prompt 的形态（`deepseek-flash` 就地 / `deepseek-v4-pro` 合并到首条）
 
 **pi 1.8.0 Fixed**（#12658）：`deepseek-flash` 的中途 prompt 现在就地插入并保住缓存前缀；
 `deepseek-v4-pro`（本身会把后续 system 消息搬到首条）改成只发一条合并后的前置 prompt。
@@ -123,6 +134,15 @@ pi 现在压缩后重试；此前被归到可重试错误里原地重试三次�
 
 **建议**：实测两个模型的请求体（`/tree` 旁的调试日志已有，`docs` 里也有 `deepseek` 说明），
 确认 v4-pro 是否会发多条前置 system；需要时在转换函数尾部按 role 合并相邻前置 system。
+
+**实测结论：已符合 pi 修复后的行为，无需改代码**
+1. 目录数据已区分：`deepseek-flash` 有 `compat.supportsMidConvoSystemMessages: true`，
+   `deepseek-v4-pro` 没有该键（按可选布尔语义取 false）。
+2. 不支持的那个走 `collapse_mid_convo_system_messages`（`src/core/provider/convert.rs:60`），
+   把首部提示词与所有中途 system 用空行**拼成一条**前置 `system`，不会发多条；
+   支持的那个就地保留（`convert_messages` 的 `pending_system` 缓发，不打断工具批次）。
+3. 新增用例 `deepseek_mid_convo_system_messages_follow_catalog_compat` 锁定两条路径的
+   wire 角色序列（flash：`system,user,system,system`；v4-pro：`system,user`）。
 
 #### 1.7 ✅ `upstream_error: upstream SSE stream failed` 匹配不上任何重试特征
 
@@ -170,7 +190,7 @@ WebSocket 传输（`grep -rn websocket src/core/provider` 为空）。**不适�
 prux 的 OSC 7577 恢复命令整条走 `--session <path>`（`src/modes/tui/program_resume.rs:163`、`:292`、
 `:404`），与提示文案同源。**已满足**。
 
-#### 1.11 ⚠️ `auth print-api-key --model` 不带 `--provider` 时解析失败
+#### 1.11 ✅ `auth print-api-key --model` 不带 `--provider` 时解析失败
 
 **pi 1.8.0 Fixed**（#12667）：key 来自环境变量或 `models.json` 的 `apiKey` 时，pi 曾报
 `Model "..." not found`。
@@ -178,6 +198,26 @@ prux 的 OSC 7577 恢复命令整条走 `--session <path>`（`src/modes/tui/prog
 **prux 现状**：`src/cli/auth_command.rs:362` 的 `resolve_provider_for_check` 只给 `check` 用；
 `print-api-key` / `print-bearer-token` 走 `:292-302` 同一条解析，但 provider 未知时是否回退到
 「凭据来源」没写在这条路径上。**需实际跑三条命令核对**（env key、`models.json` apiKey、登录态各一次）。
+
+**实测（用真二进制 + 临时 `PRUX_AGENT_DIR`）**：三条路径复现如下，与 pi 描述一致——
+
+| 场景 | 改动前 | 改动后 |
+|---|---|---|
+| `DEEPSEEK_API_KEY` + `--model deepseek/deepseek-flash` | ❌ `Model "deepseek/deepseek-flash" not found` | ✅ 打印 `sk-env` |
+| 同上但 `--model` 不带 provider 前缀 | ❌ 同上 | ✅ 打印 `sk-env`（反推 provider） |
+| `models.json` 的 `providers.deepseek.apiKey` | ❌ 同上 | ✅ 打印配置里的 key |
+| `auth.json` 已登录 | ✅ 打印 `sk-auth` | ✅ 不变 |
+| `auth check --model ...` + 环境变量 key | ❌ `not_ready`（exit 1） | ✅ `ready`（exit 0） |
+| 未知模型 `--model deepseek/nope-1` | ❌（文案是「没有可用凭据」） | ✅ `Model "deepseek/nope-1" not found. Use --list-models ...` |
+
+根因：`--provider` 缺省时候选 provider 只从 `list_auth_types()`（auth.json）枚举，
+没有 auth.json 条目的 provider 根本进不了候选，于是先报「模型找不到」。
+修法两处：`src/core/auth.rs` 新增 `read_available_credential()`（auth.json → API key 环境变量 →
+`models.json` 的 `apiKey`，后两者算 `api_key`），`auth_command.rs` 用它取代 `read_auth_entry`
+（print 的候选与凭据读取、check 的凭据判定、`--credentials` 输出都走它）；
+`--model` 无前缀时新增 `resolve_provider_from_model()`（前缀 > `PRUX_PROVIDER` > 在有凭据的已知
+provider 里唯一命中），并补 `find_model` 校验保证模型不存在时仍报模型。
+用例 `print_api_key_accepts_env_credential_without_provider` 锁定 env 场景与错误文案。
 
 #### 1.12 ✅ 技能不再按会话驻留整份 `SKILL.md`
 
@@ -243,7 +283,7 @@ pi 的修复是让 `Input.setValue()` 成为一个 undo 步骤并结束当前 ty
 `shift+backspace` / `shift+delete`。prux 的 `src/core/keybindings.rs:438-450` 默认值就是
 `["backspace","shift+backspace"]` 与 `["delete","shift+delete","ctrl+d"]`。**已满足**。
 
-#### 1.19 ⚠️ xterm `modifyOtherKeys` 下的上档字符（大写、`"`、`:`）在输入框里打不出来
+#### 1.19 ✅ xterm `modifyOtherKeys` 下的上档字符（大写、`"`、`:`）在输入框里打不出来
 
 **pi 1.8.0 Fixed**（#12727、#12728）：`Input` 曾丢掉以 CSI-u / CSI 27 形式发来的**上档可打印键**，
 `decodeKittyPrintable()`/`decodePrintableKey()` 还会把 Shift+Backspace 与 C1 控制字符解成 DEL；
@@ -256,6 +296,19 @@ pi 的修复是让 `Input.setValue()` 成为一个 undo 步骤并结束当前 ty
 **建议**：在 tmux + `modifyOtherKeys=2` 下实测 `/model`、`/resume`、`/tree` 搜索里输入
 `A`、`"`、`:`、`Shift+Backspace` 四组；缺的话把解包放到 `printable_char` 与按键归一的公共处
 （不是各自修）。
+
+**实测与决策（改请求而非加解包）**：读 crossterm 0.29 的解析器确认——`CSI 27;mod;code~` 会走到
+`parse_csi_special_key_code`，而它只认 1/2/3/4/5/6 与功能键码，`27;2;65` 直接
+`could_not_parse_event_error()`，整条序列被丢弃（`parse_csi_u_encoded_key_code` 只处理 `CSI …u`）。
+也就是说 prux 能不能收上档字符，取决于 tmux 的 `extended-keys-format`：`csi-u` 才解得出，
+缺省值 `xterm` 会让 tmux 里打不出大写字母、`"`、`:`。
+修法：`src/modes/tui.rs` 只在 `tmux show -gv extended-keys-format` 返回 `csi-u` 时才发
+`CSI >4;2m` 请求 `modifyOtherKeys`（新增 `tmux_reports_csi_u_keys()` + 用例
+`modify_other_keys_is_requested_only_for_csi_u`）；格式是 `xterm`/查询失败时不请求，tmux 保持
+legacy 编码，Shift+字母按大写字符到达。`Shift+Backspace`/`Shift+Delete` 走 CSI-u 时由
+crossterm 解成 `Backspace`+`SHIFT`，命中 1.18 已确认的默认键位。
+本机 tmux 3.7b 的配置正好是 `extended-keys-format csi-u`，所以没在真终端里复现出丢字符；
+该结论来自解析器源码而非屏幕实测，这一点记在这里。
 
 #### 1.20 ❌ `@` 文件补全把 `-` 开头的查询当 fd 选项
 
@@ -340,13 +393,14 @@ prux 仍是把它自己当目标。
 
 
 **本次已修**：codemode 扩展按 hardware 的口径记会话 id（`on_session_start` / `on_session_id` / `on_session_switched`），`models.*` 解析模型时透传给 `configured_model_of_type`。`ClassifierContext`/`ImageOptions` 未加字段（扩展 API 没有 classify 入口，加了也没人传）。
-#### 1.26 ⚠️ MCP `command` 里内嵌参数的引号处理（Windows `cmd.exe`）
+#### 1.26 ✅ MCP `command` 里内嵌参数的引号处理（Windows `cmd.exe`）
 
 **pi 1.8.0 Changed**（#12729，cross-spawn 7.1.2 安全更新）：Windows 上 `command: "npx -y foo"` 会被当成
 **一个**命令名（与 Linux 一致）而失败，参数必须写进 `args`；参数里的换行直接抛错。
 
-**prux 现状**：stdio MCP 用 `Command::new(env::expand(command))`（`src/extensions/mcp/manager.rs:884`），
-命令串整体当程序名，本来就与 Linux 行为一致；不存在注入面。**已满足**（差异只在报错文案）。
+**prux 现状**：stdio MCP 用 `Command::new(env::expand(command))`（`src/extensions/mcp/manager.rs:961`），
+命令串整体当程序名，本来就与 Linux 行为一致；不存在注入面。**已满足**（差异只在报错文案）——
+`command: "npx -y foo"` 在 prux 上本来就会失败并要求把参数写进 `args`，不需要改动。
 
 #### 1.27 ✅ 终端消失时静默退出：不收尾会话、无退出码、下次启动无说明
 
@@ -440,11 +494,14 @@ run 的 assistant usage（`src/extensions/subagent/manager.rs:392-427`），由�
 汇总消息用量时自然计入。再加一个「扩展 trait 上报用量」的通用入口在 prux 里没有第二个消费者
 （扩展不能自己发起流式请求），属于死代码，故不加。
 
-#### 2.4 🆕 OpenRouter 的 `POST /images` 图片协议
+#### 2.4 ✅ OpenRouter 的 `POST /images` 图片协议
 
 **pi 1.8.0 New Features + Breaking**：新增 `openrouter-images` = `POST <baseUrl>/images`
 （只在该端点提供的图片模型），旧的 chat-completions 图片协议改名 `openrouter-chat-images`；
-目录源按每个模型的 `endpoints` 在两者间选择。**这条与 3.1 是同一条改动**，实施时按 3.1 做。
+目录源按每个模型的 `endpoints` 在两者间选择。**这条与 3.1 是同一条改动**，已随 3.1 落地：
+`src/core/provider.rs:1036` 把 `openrouter-images` 分发给 `images::generate_openrouter_images`
+（`POST <baseUrl>/images`），chat-completions 那套改名 `openrouter-chat-images`（`images.rs:99`，
+用例 `images.rs:659` 断言 `result.api == "openrouter-chat-images"`）。
 
 #### 2.5 ✅ classify / generateImages 的 `sessionId` 与新决策模型
 
@@ -559,18 +616,19 @@ shell；沙箱包装器那条分支同样生效（子进程继承环境变量）
 `shell_script_matches_platform_command_transport` 用例。**Windows 侧未实测**（本机缺 mingw），需 CI 或
 真机验证 8KB+ 多行命令。`powershell` 未改：`-Command` 的截断阈值与 Git Bash 不同，本区间没有对应上游修复。
 
-#### 3.4 ⚠️ `opencode` 的默认模型仍是已删除的 `kimi-k2.7-code`
+#### 3.4 ✅ `opencode` 的默认模型仍是已删除的 `kimi-k2.7-code`
 
 **pi 1.8.0 Changed**：`opencode` 默认模型从被移除的 `kimi-k2.7-code` 换成 `kimi-k3.1-pro`。
 
-**prux 现状**：`src/core/model_resolver.rs:1386` 的 `opencode` 仍是 `kimi-k2.7-code`
-（`:1387` 的 `opencode-go` 已是 `kimi-k3.1-pro`）。若 1.8.0 目录里已没有 `kimi-k2.7-code`，
+**prux 现状（改动前）**：`src/core/model_resolver.rs` 的 `opencode` 曾是 `kimi-k2.7-code`
+（`opencode-go` 当时已是 `kimi-k3.1-pro`）。若 1.8.0 目录里已没有 `kimi-k2.7-code`，
 未登录或不给 `--model` 的 opencode 用户会落到「默认模型不存在」。
 
 **建议**：默认表改成 `kimi-k3.1-pro`，并在 `model_resolver` 的默认表测试里锁定「默认模型必须存在于目录」。
 
 
-**本次已修**：默认表改 `kimi-k3.1-pro`，`resolve_provider_model_falls_back_to_default` 的期望同步更新。
+**本次已修**：默认表改 `kimi-k3.1-pro`（现 `src/core/model_resolver.rs:1387`），
+`resolve_provider_model_falls_back_to_default` 的期望同步更新。
 #### 3.5 ❌ `cross-spawn` / `minimatch` 安全更新
 
 pi 换掉的是 npm 依赖（Windows `cmd.exe` 注入、长通配符慢编译与缓存增长，超过 10 万模式直接报错）。

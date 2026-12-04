@@ -734,6 +734,16 @@ fn setup_terminal() -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
     })
 }
 
+/// tmux 的 `extended-keys-format` 是否为 `csi-u`（只有这种格式的回报 crossterm 解得出）。
+///
+/// 为 `xterm`（tmux 缺省）时，修饰键被报成 `CSI 27;mod;code~`，而 crossterm 0.29 的
+/// `parse_csi_special_key_code` 只认已知键码，这类序列整条被丢弃——表现为 tmux 里打不出
+/// 大写字母、`"`、`:`。所以只有确认格式是 `csi-u` 才请求 xterm `modifyOtherKeys`；
+/// 不请求时 tmux 保持 legacy 编码，Shift+字母仍按大写字符到达。
+fn tmux_reports_csi_u_keys(extended_keys_format: Option<&str>) -> bool {
+    extended_keys_format.is_some_and(|f| f.trim().eq_ignore_ascii_case("csi-u"))
+}
+
 /// 开启 raw mode、进备用屏、开 bracketed paste，并请求终端透传鼠标与扩展键。
 ///
 /// 从 [`setup_terminal`] 抽出，供 SIGTSTP → `fg` 恢复时重新进入（[`RESUME_REQUESTED`]）。
@@ -764,9 +774,18 @@ fn enter_terminal_modes(stdout: &mut io::Stdout) -> Result<()> {
     // 非 tmux 用 crossterm：鼠标 1000+1002+1006（终端无需 1003 也上报 Drag），
     // 键盘 push kitty protocol（DISAMBIGUATE | REPORT_ALL_KEYS_AS_ESCAPE_CODES）。
     if in_tmux() {
+        // 键盘：只有 extended-keys-format=csi-u 时才请求 modifyOtherKeys（见上面的判定说明）
+        if tmux_reports_csi_u_keys(tmux_show_global_value("extended-keys-format").as_deref()) {
+            write!(stdout, "\x1b[>4;2m")
+                .and_then(|_| stdout.flush())
+                .map_err(|e| Error::Io {
+                    context: "failed to request tmux extended keys".to_string(),
+                    source: e,
+                })?;
+        }
         write!(
             stdout,
-            "\x1b[>4;2m\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h"
+            "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h"
         )
         .and_then(|_| stdout.flush())
         .map_err(|e| Error::Io {
@@ -1742,6 +1761,16 @@ mod tests {
     /// 替代全局锁 + 进程级 env 劫持（并行互不干扰、无死锁）。
     fn test_agent_dir() -> crate::test_support::AgentDirGuard {
         crate::test_support::AgentDirGuard::temp()
+    }
+
+    /// 只有 tmux 的 `extended-keys-format` 为 `csi-u` 才请求 `modifyOtherKeys`：
+    /// 为 `xterm` 时 crossterm 解不出 `CSI 27;mod;code~`，请求反而会把上档字符整条丢掉。
+    #[test]
+    fn modify_other_keys_is_requested_only_for_csi_u() {
+        assert!(tmux_reports_csi_u_keys(Some("csi-u")));
+        assert!(tmux_reports_csi_u_keys(Some(" CSI-U ")));
+        assert!(!tmux_reports_csi_u_keys(Some("xterm")));
+        assert!(!tmux_reports_csi_u_keys(None));
     }
 
     /// 终端消失的错误码识别：EIO/EPIPE/ENOTCONN/ENOTTY 命中，普通 IO 错误不命中（pi 1.1.0）。
