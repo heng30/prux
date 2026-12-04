@@ -359,7 +359,8 @@ commonAncestorId」口径不同。
 新增 `navigate_tree_on_current_leaf_user_message_moves_to_parent` 锁住。
 
 已知边界（既有，不在本次范围）：第一条用户消息没有 `parentId`，选中它本应把 leaf 清到 root，
-prux 仍是把它自己当目标。
+prux 仍是把它自己当目标——已用 `navigate_tree_on_first_user_message_lands_on_itself` 把现状固定成用例
+（断言 leaf 落在该消息自身），修这条时改那句断言。
 
 ### D. MCP / codemode / 扩展
 
@@ -613,8 +614,10 @@ Unix 分支保持不变；补一条「8KB+ 多行命令」的 Windows 用例（�
 `-c` 只带固定启动脚本 `WINDOWS_ENV_COMMAND_RUNNER`（先校验 `PRUX_BASH_COMMAND` 在、再
 `eval -- "unset PRUX_BASH_COMMAND; $PRUX_BASH_COMMAND"`），命令本体经 `PRUX_BASH_COMMAND` 环境变量传给
 shell；沙箱包装器那条分支同样生效（子进程继承环境变量）。Unix 行为不变。补了
-`shell_script_matches_platform_command_transport` 用例。**Windows 侧未实测**（本机缺 mingw），需 CI 或
-真机验证 8KB+ 多行命令。`powershell` 未改：`-Command` 的截断阈值与 Git Bash 不同，本区间没有对应上游修复。
+`shell_script_matches_platform_command_transport` 用例。启动脚本本身已用
+`windows_env_command_runner_keeps_long_multiline_commands_whole` 在 Unix 的 bash 上验过（8 KB+ 多行命令
+完整执行、子进程看不到 `PRUX_BASH_COMMAND`）；**Windows 侧仍未实测**（本机缺 mingw），CreateProcess 的
+命令行截断需 CI 或真机确认。`powershell` 未改：`-Command` 的截断阈值与 Git Bash 不同，本区间没有对应上游修复。
 
 #### 3.4 ✅ `opencode` 的默认模型仍是已删除的 `kimi-k2.7-code`
 

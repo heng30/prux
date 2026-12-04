@@ -7436,6 +7436,37 @@ mod tests {
         assert!(agent.messages.is_empty());
     }
 
+    /// 已知边界（1.23 遗留）：第一条用户消息没有 `parentId`，选中它时 leaf 只能落到它自己，
+    /// 清不回「root」；正文仍会回填编辑器。修这条时把最后一句断言改成 leaf 为 `None`。
+    #[tokio::test]
+    async fn navigate_tree_on_first_user_message_lands_on_itself() {
+        let _agent_dir = crate::test_support::AgentDirGuard::temp();
+        let cwd = std::env::temp_dir().to_string_lossy().to_string();
+        let mut agent = session_agent("http://127.0.0.1:1", &cwd);
+
+        let (first, second) = {
+            let session = agent.session.as_mut().unwrap();
+            let first = session.append_message(&AgentMessage::user_text("first"));
+            let second = session.append_message(&AgentMessage::user_text("second"));
+            (first, second)
+        };
+
+        let (moved, editor) = agent.navigate_tree(&first, false).await.unwrap();
+        assert!(moved);
+        assert_eq!(editor.as_deref(), Some("first"), "正文要回填编辑器");
+        let leaf = agent.session.as_ref().unwrap().get_leaf_id();
+        assert_ne!(
+            leaf.as_deref(),
+            Some(second.as_str()),
+            "leaf 要离开被放弃的分支"
+        );
+        assert_eq!(
+            leaf.as_deref(),
+            Some(first.as_str()),
+            "no parentId: the leaf stays on the first message instead of being cleared to root"
+        );
+    }
+
     /// 选中的用户消息就是当前 leaf 时也要生效：回到它的父节点并把正文回填编辑器。
     ///
     /// 回归（pi 1.8.0 #12576 的对偶）：原先先比 `old_leaf == target_id` 就返回，

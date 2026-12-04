@@ -47,7 +47,8 @@ pub const STRUCTURED_OUTPUT_MAX_BYTES: usize = 1024 * 1024;
 const BASH_COMMAND_ENV_VAR: &str = "PRUX_BASH_COMMAND";
 
 /// Windows 的固定启动脚本：先确认环境变量在，再把「unset + 展开后的命令」交给 `eval`，子进程因此看不到这个变量。
-#[cfg(windows)]
+/// 只在 Windows 分支使用；Unix 由 `windows_env_command_runner_*` 用例在同一段脚本上跑等价验证。
+#[cfg_attr(not(windows), allow(dead_code))]
 const WINDOWS_ENV_COMMAND_RUNNER: &str = r#": "${PRUX_BASH_COMMAND?prux: the command was not passed in PRUX_BASH_COMMAND}"; eval -- "unset PRUX_BASH_COMMAND; $PRUX_BASH_COMMAND""#;
 
 /// bash 可执行文件路径缓存（进程内 PATH 不会变，避免每条命令重复查找）。
@@ -909,6 +910,38 @@ mod tests {
         }
         #[cfg(not(windows))]
         assert_eq!(shell_script("echo hi"), "echo hi");
+    }
+
+    /// Windows 那条「命令经环境变量传」的启动脚本在 Unix 上跑同一段 bash：8 KB 以上的多行命令
+    /// 必须完整执行（不被截成「只跑了一部分且退出码 0」），且子进程看不到 `PRUX_BASH_COMMAND`。
+    /// 盖不到 CreateProcess 的命令行截断本身，但脚本与传参形状在这里可验。
+    #[cfg(unix)]
+    #[test]
+    fn windows_env_command_runner_keeps_long_multiline_commands_whole() {
+        let _ad = crate::test_support::AgentDirGuard::temp();
+        let shell = resolve_shell().unwrap();
+
+        let mut command = String::new();
+        for i in 0..1000 {
+            command.push_str(&format!("echo line-{i}\n"));
+        }
+        command.push_str("echo \"seen=[${PRUX_BASH_COMMAND-unset}]\"\n");
+        assert!(command.len() > 8192, "command must exceed the 8 KB limit");
+
+        let out = std::process::Command::new(&shell)
+            .arg("-c")
+            .arg(WINDOWS_ENV_COMMAND_RUNNER)
+            .env("PRUX_BASH_COMMAND", &command)
+            .output()
+            .unwrap();
+
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "runner failed: {:?}", out);
+        assert!(stdout.contains("line-0\n") && stdout.contains("line-999\n"));
+        assert!(
+            stdout.contains("seen=[unset]"),
+            "child must not see PRUX_BASH_COMMAND: {stdout}"
+        );
     }
 
     #[cfg(unix)]
