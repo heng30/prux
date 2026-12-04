@@ -319,10 +319,11 @@ pub async fn run_interactive(
     // OSC 7501 程序状态：同样要读写 stdin 探测支持，必须早于事件流。
     let program_status_supported = program_status::detect_program_status_support();
 
-    // 终端已经没了（关窗后在已关闭终端里恢复、tty 被撤销）：安静退出，不报错、不提示 /bug
+    // 终端已经没了（关窗后在已关闭终端里恢复、tty 被撤销）：不留半截会话，也不当崩溃上报，
+    // 记一条「为什么退出」供下次启动说明，然后按 pi 的口径以 129 退出
     let mut terminal = match setup_terminal() {
         Ok(t) => t,
-        Err(e) if is_dead_terminal_error(&e) => return Ok(()),
+        Err(e) if is_dead_terminal_error(&e) => exit_on_dead_terminal(),
         Err(e) => return Err(e),
     };
 
@@ -377,6 +378,8 @@ pub async fn run_interactive(
 
     // 退出方式：用户主动退出要清掉终端持有的恢复命令；信号退出保留（那正是终端要用它的时候）。
     let mut user_quit = false;
+    // 终端在运行中消失：跳过所有写终端的收尾，按 129 退出（见 [`exit_on_dead_terminal`]）。
+    let mut terminal_gone = false;
 
     loop {
         update_terminal_title(&shared);
@@ -385,7 +388,10 @@ pub async fn run_interactive(
         // 终端消失时安静退出（渲染写不进去），而非把 EIO 当崩溃报给用户
         match render_tick(&shared, &mut terminal) {
             Ok(()) => {}
-            Err(e) if is_dead_terminal_error(&e) => break,
+            Err(e) if is_dead_terminal_error(&e) => {
+                terminal_gone = true;
+                break;
+            }
             Err(e) => return Err(e),
         }
 
@@ -418,7 +424,10 @@ pub async fn run_interactive(
                         }
                     }
                     // 终端消失后读流不会再给出事件；继续轮询会变成忙等，安静退出
-                    Some(Err(e)) if is_dead_terminal_io(&e) => break,
+                    Some(Err(e)) if is_dead_terminal_io(&e) => {
+                        terminal_gone = true;
+                        break;
+                    }
                     _ => continue,
                 }
             }
@@ -506,8 +515,13 @@ pub async fn run_interactive(
     // 进程直接结束会让新 token 丢掉
     core::auth::flush_oauth_refreshes(Duration::from_secs(5)).await;
 
-    // 退出前撤销 OSC 7501 状态（仅上报过的终端才写）
-    if let Some(sequence) = shared.borrow().program_status.exit_sequence() {
+    // 退出前撤销 OSC 7501 状态（仅上报过的终端才写；终端已消失时写不进去也没意义）
+    if let Some(sequence) = shared
+        .borrow()
+        .program_status
+        .exit_sequence()
+        .filter(|_| !terminal_gone)
+    {
         _ = io::stdout().write_all(sequence.as_bytes());
         _ = io::stdout().flush();
     }
@@ -522,12 +536,17 @@ pub async fn run_interactive(
         let sequence = st.program_resume.take_pending();
         (line, sequence)
     };
-    if let Some(sequence) = resume_line.1 {
+    if let Some(sequence) = resume_line.1.filter(|_| !terminal_gone) {
         _ = io::stdout().write_all(sequence.as_bytes());
         _ = io::stdout().flush();
     }
 
     teardown_terminal(&mut terminal);
+
+    // 终端已消失：不打印（stdout 写失败会让 println! panic），只留退出原因并按 129 退出。
+    if terminal_gone {
+        exit_on_dead_terminal();
+    }
 
     // 在正常屏幕下打印 resume 命令（单独一行，便于复制）。
     if let Some(line) = resume_line.0 {
@@ -776,6 +795,24 @@ fn enter_terminal_modes(stdout: &mut io::Stdout) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// 终端已消失时的统一退出：不写终端、不打印，记一条原因供下次启动说明，然后以 129 退出。
+///
+/// 终端没有 SIGHUP 就消失（Windows 控制台宿主退出、关窗后的孤儿进程等）不算崩溃，
+/// 但也不能静默：写进崩溃记录，下次启动会被提示一次，并说明是终端没了而不是代码崩了。
+fn exit_on_dead_terminal() -> ! {
+    let cwd = std::env::current_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    crash_log::record_crash(
+        "terminal",
+        "prux exited because its terminal went away",
+        None,
+        None,
+        &cwd,
+    );
+    std::process::exit(129)
 }
 
 /// 终端已经消失的错误码（`EIO` / `EPIPE` / `ENOTCONN` / `ENOTTY`）：

@@ -1794,11 +1794,10 @@ impl Agent {
         let Some(old_leaf) = session.get_leaf_id() else {
             return Err(Error::msg("session has no leaf"));
         };
-        if old_leaf == target_id {
-            return Ok((false, None));
-        }
 
-        // 目标为 user 消息时 leaf 设为 parentId 且返回 editorText
+        // 目标为 user 消息时 leaf 设为 parentId 且返回 editorText。
+        // 必须先算这一步、再比「目标就是当前 leaf」：选中的正是当前 leaf 的那条用户消息时，
+        // 也要回到它的父节点并把正文放回编辑器（否则点了没反应）。
         let mut editor_text: Option<String> = None;
         let mut effective_target = target_id.to_string();
         if let Some(entry) = session
@@ -1829,6 +1828,10 @@ impl Agent {
                     }
                 }
             }
+        }
+
+        if old_leaf == effective_target {
+            return Ok((false, editor_text));
         }
 
         let target_id = effective_target;
@@ -7431,6 +7434,34 @@ mod tests {
         assert!(agent.messages.is_empty());
         assert_eq!(agent.rewind_last_user_input().unwrap(), None);
         assert!(agent.messages.is_empty());
+    }
+
+    /// 选中的用户消息就是当前 leaf 时也要生效：回到它的父节点并把正文回填编辑器。
+    ///
+    /// 回归（pi 1.8.0 #12576 的对偶）：原先先比 `old_leaf == target_id` 就返回，
+    /// 于是在 /tree 里点当前 leaf 的那条用户消息毫无反应，正文也拿不回来。
+    #[tokio::test]
+    async fn navigate_tree_on_current_leaf_user_message_moves_to_parent() {
+        let _agent_dir = crate::test_support::AgentDirGuard::temp();
+        let cwd = std::env::temp_dir().to_string_lossy().to_string();
+        let mut agent = session_agent("http://127.0.0.1:1", &cwd);
+
+        let (parent, leaf) = {
+            let session = agent.session.as_mut().unwrap();
+            session.append_message(&AgentMessage::user_text("first"));
+            let parent = session.append_custom_entry("codemode-store", Some(json!({ "set": {} })));
+            let leaf = session.append_message(&AgentMessage::user_text("second"));
+            (parent, leaf)
+        };
+
+        let (moved, editor) = agent.navigate_tree(&leaf, false).await.unwrap();
+        assert!(moved, "选中当前 leaf 的用户消息也要真的切走");
+        assert_eq!(editor.as_deref(), Some("second"), "正文要回填编辑器");
+        assert_eq!(
+            agent.session.as_ref().unwrap().get_leaf_id().as_deref(),
+            Some(parent.as_str()),
+            "leaf 应回到该消息的父节点"
+        );
     }
 
     /// `exec_ctx().session_branch_entries` 只含**当前分支**的条目（不是整个会话）：

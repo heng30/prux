@@ -133,8 +133,12 @@ pub struct Session {
     pub session_id: String,
     /// 会话创建时的工作目录
     pub cwd: String,
-    /// 存放会话文件的目录
+    /// 存放会话文件的目录（打开已有会话时是被打开文件所在的目录）
     pub session_dir: PathBuf,
+    /// 调用方显式指定的会话目录（`--session-dir` / `PRUX_CODING_AGENT_SESSION_DIR` / 设置项）；
+    /// `None` = 用会话 cwd 的默认目录。打开已有会话时恒为 `None`：被打开文件的目录不算自定义目录，
+    /// 否则 `/new`、`/fork`、`/clone` 会写回旧项目的目录。
+    pub custom_session_dir: Option<PathBuf>,
     /// 会话文件路径；persist 为 false 时为 None（仅内存）
     pub session_file: Option<PathBuf>,
     /// 是否将变更写入磁盘（false 时仅内存会话）
@@ -603,6 +607,7 @@ fn finalize_open(
         session_id: header.id.clone(),
         cwd: header.cwd.clone(),
         session_dir: file.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+        custom_session_dir: None,
         session_file: Some(file),
         persist: true,
         name: state.get_name().map(|s| s.to_string()),
@@ -681,6 +686,7 @@ impl Session {
         };
         let persist = opts.persist;
         let defer_file = opts.persist && opts.defer_file;
+        let custom_session_dir = opts.session_dir.clone();
         let dir = opts
             .session_dir
             .unwrap_or_else(|| default_session_dir(cwd, &agent_dir()));
@@ -695,6 +701,7 @@ impl Session {
             session_id: session_id.clone(),
             cwd: cwd.to_string(),
             session_dir: dir,
+            custom_session_dir,
             session_file: None,
             persist,
             state: SessionState::new(),
@@ -726,6 +733,14 @@ impl Session {
     /// 父会话 id（fork / 子代理会话；`/resume` 嵌套显示依赖它）。
     pub fn parent_session_id(&self) -> Option<&str> {
         self.header.parent_session_id.as_deref()
+    }
+
+    /// 显式给过的自定义会话目录；`None` = 用会话 cwd 的默认目录。
+    ///
+    /// 新建会话（`/new`、`/fork`、`/clone`）应据此决定落盘目录，而不是沿用
+    /// [`Self::session_dir`]——后者对打开来的会话是原文件所在目录。
+    pub fn custom_session_dir(&self) -> Option<&Path> {
+        self.custom_session_dir.as_deref()
     }
 
     /// 创建「空会话不落盘」的持久会话：第一次写入时才建文件。
@@ -908,6 +923,7 @@ impl Session {
         session_dir: Option<PathBuf>,
         scope: ForkScope,
     ) -> Result<Session> {
+        let custom_session_dir = session_dir.clone();
         let dir = session_dir.unwrap_or_else(|| default_session_dir(cwd, &agent_dir()));
         std::fs::create_dir_all(&dir).map_err(|source| Error::Io {
             context: format!("Failed to create session directory: {}", dir.display()),
@@ -943,6 +959,7 @@ impl Session {
             session_id,
             cwd: cwd.to_string(),
             session_dir: dir,
+            custom_session_dir,
             session_file: Some(file),
             persist: true,
             name: state.get_name().map(|s| s.to_string()),
@@ -2229,6 +2246,23 @@ mod tests {
     fn session_at(dir: &Path) -> Session {
         let d = dir.join("sessions");
         Session::create(dir.to_str().unwrap(), Some(d.clone()), true).unwrap()
+    }
+
+    /// 显式给的会话目录随新建会话保留，打开已有会话时不算自定义目录（否则 /new 会写回旧项目目录）。
+    #[test]
+    fn custom_session_dir_is_kept_only_when_given() {
+        let _ad = crate::test_support::AgentDirGuard::temp();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut session = session_at(tmp.path());
+        session.append_message(&user("hi"));
+        let dir = tmp.path().join("sessions");
+        assert_eq!(session.custom_session_dir(), Some(dir.as_path()));
+
+        let file = session.get_session_file().unwrap().to_path_buf();
+        drop(session);
+        let opened = Session::open(file.to_str().unwrap()).unwrap();
+        assert!(opened.custom_session_dir().is_none());
+        assert_eq!(opened.session_dir, dir);
     }
 
     /// 首行 header 里的 cwd 能被单独读出来（/resume 判目录是否还在用），非会话文件返回 None。

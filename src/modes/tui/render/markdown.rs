@@ -2191,6 +2191,22 @@ mod tests {
         assert!(t[0].contains("quoted"));
     }
 
+    /// 引用内的列表项目首行与公式块一律用引用色（pi 1.8.0 #12663 的对应回归）。
+    #[test]
+    fn blockquote_colors_list_bullets_and_math() {
+        let lines = render_markdown("> - a\n> - b\n>\n> $$x^2$$\n>\n> <div>h</div>", 60, &theme());
+        let quote_fg = theme().style("mdQuote", "#808080").fg;
+        let body: Vec<&Span> = lines
+            .iter()
+            .flat_map(|l| l.spans.iter())
+            .filter(|s| !s.content.starts_with('│'))
+            .collect();
+        assert!(body.iter().any(|s| s.content.contains('a')), "列表项要在引用里");
+        for s in body {
+            assert_eq!(s.style.fg, quote_fg, "引用正文必须用引用色: {:?}", s.content);
+        }
+    }
+
     #[test]
     fn probe() {
         use pulldown_cmark::{Event, Options, Parser};

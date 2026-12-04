@@ -41,6 +41,15 @@ pub const MAX_TIMEOUT_SECONDS: f64 = 2_147_483_647.0 / 1000.0;
 /// 面向程序化调用方（codemode 脚本等）的结构化输出上限：1 MiB，超出时保留首尾各半。
 pub const STRUCTURED_OUTPUT_MAX_BYTES: usize = 1024 * 1024;
 
+/// Windows 上 Git Bash 的命令行上限约 8 KB，超长命令会被静默截断成「只跑了一部分且退出码 0」：
+/// 命令改放这个环境变量，`-c` 只带固定启动脚本。
+#[cfg(windows)]
+const BASH_COMMAND_ENV_VAR: &str = "PRUX_BASH_COMMAND";
+
+/// Windows 的固定启动脚本：先确认环境变量在，再把「unset + 展开后的命令」交给 `eval`，子进程因此看不到这个变量。
+#[cfg(windows)]
+const WINDOWS_ENV_COMMAND_RUNNER: &str = r#": "${PRUX_BASH_COMMAND?prux: the command was not passed in PRUX_BASH_COMMAND}"; eval -- "unset PRUX_BASH_COMMAND; $PRUX_BASH_COMMAND""#;
+
 /// bash 可执行文件路径缓存（进程内 PATH 不会变，避免每条命令重复查找）。
 static BASH_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
 
@@ -135,6 +144,27 @@ impl BashSessionEnv {
             cmd.env("PRUX_REASONING_LEVEL", v);
         }
     }
+}
+
+/// `-c` 后面跟的脚本：Unix 就是命令本身；Windows 换成固定启动器（命令走环境变量）。
+fn shell_script(full_command: &str) -> &str {
+    #[cfg(windows)]
+    {
+        let _ = full_command;
+        WINDOWS_ENV_COMMAND_RUNNER
+    }
+    #[cfg(not(windows))]
+    {
+        full_command
+    }
+}
+
+/// 把命令交给子进程：Unix 已在 `-c` 参数里，Windows 经环境变量传（规避 8 KB 命令行截断）。
+fn pass_command(cmd: &mut tokio::process::Command, full_command: &str) {
+    #[cfg(windows)]
+    cmd.env(BASH_COMMAND_ENV_VAR, full_command);
+    #[cfg(not(windows))]
+    let _ = (cmd, full_command);
 }
 
 /// 解析 shell：
@@ -370,7 +400,7 @@ pub async fn execute_bash_with_env(
     let mut cmd = match &wrapper {
         None => {
             let mut c = tokio::process::Command::new(&bash);
-            c.arg("-c").arg(&full_command);
+            c.arg("-c").arg(shell_script(&full_command));
             c
         }
         Some(wrap) => match wrap(&cwd_path) {
@@ -379,7 +409,7 @@ pub async fn execute_bash_with_env(
                 c.args(&wrapped.prefix_args)
                     .arg(&bash)
                     .arg("-c")
-                    .arg(&full_command);
+                    .arg(shell_script(&full_command));
                 c
             }
             Err(reason) => return fail(reason),
@@ -394,6 +424,7 @@ pub async fn execute_bash_with_env(
     cmd.process_group(0);
 
     env.apply(&mut cmd);
+    pass_command(&mut cmd, &full_command);
 
     if let Err(e) = validate_timeout(timeout) {
         return fail(e.0);
@@ -867,6 +898,18 @@ fn build_bash_output(collector: &BashOutputCollector) -> (String, Option<String>
 mod tests {
     use super::*;
     use std::fs;
+
+    /// Unix 把命令原样交给 `-c`；Windows 换成固定启动脚本，命令走环境变量（8 KB 命令行会截断）。
+    #[test]
+    fn shell_script_matches_platform_command_transport() {
+        #[cfg(windows)]
+        {
+            assert_eq!(shell_script("echo hi"), WINDOWS_ENV_COMMAND_RUNNER);
+            assert!(WINDOWS_ENV_COMMAND_RUNNER.contains(BASH_COMMAND_ENV_VAR));
+        }
+        #[cfg(not(windows))]
+        assert_eq!(shell_script("echo hi"), "echo hi");
+    }
 
     #[cfg(unix)]
     #[test]

@@ -953,7 +953,15 @@ async fn dispatch_set_cwd(agent: &Arc<Mutex<Agent>>, path: String) -> Option<Rou
 async fn dispatch_new_session(agent: &Arc<Mutex<Agent>>) -> Option<RoundFuture> {
     let mut a = agent.lock().await;
     let cwd = a.cwd.clone();
-    let dir = session_manager::default_session_dir(&cwd, &settings_manager::agent_dir());
+    // 显式给过会话目录（`--session-dir` 等）时新会话跟着它，否则用当前 cwd 的默认目录；
+    // 打开来的会话不算自定义目录，否则 `/new` 会写回旧项目的目录。
+    let dir = a
+        .session
+        .as_ref()
+        .and_then(|s| s.custom_session_dir().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| {
+            session_manager::default_session_dir(&cwd, &settings_manager::agent_dir())
+        });
     let payload = match session_manager::Session::create_deferred(&cwd, Some(dir)) {
         Ok(s) => {
             let session_id = s.session_id.clone();

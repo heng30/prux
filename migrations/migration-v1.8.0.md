@@ -9,10 +9,11 @@
 > 仓库里 `Cargo.toml` 的 `version`、`migrations/sync.md` 与 `assets/models/**` 已经先升到 1.8.0，
 > 所以**数据面（第四节）大部分不用再做**，但代码侧的协议名与语义没跟，见 3.1。
 >
-> **本轮进度**：§1 的 1.1 / 1.2 / 1.3 / 1.4 / 1.7 / 1.9 / 1.14 / 1.24 / 1.25、§3 的 3.1 / 3.4 已落码并跑通
-> `cargo test`（4773 passed / 6 ignored），`assets/models/**` 已按 1.8.0 重跑 `make sync-models`；
-> 仍开着的是 §1 的 ⚠️ 条目（5/6/11/15/19/22/23/27）与 2.1–2.3（MCP 无状态版本、`$schema`、usage 上报）、
-> 3.3（Windows Git Bash 命令经环境变量）。
+> **本轮进度**：§1 的 1.1 / 1.2 / 1.3 / 1.4 / 1.7 / 1.9 / 1.14 / 1.15 / 1.22 / 1.23 / 1.24 / 1.25 / 1.27、
+> §2 的 2.1 / 2.3 / 2.5 / 2.7、§3 的 3.1 / 3.2 / 3.3 / 3.4 已落码并跑通 `cargo test`，
+> `assets/models/**` 已按 1.8.0 重跑 `make sync-models`；
+> 仍开着的是需要实测或产品决定的四条（1.5 reasoning_details、1.6 DeepSeek 中途 prompt、1.11
+> `auth print-api-key --model`、1.19 xterm 上档字符）与 2.2 的 schema 发布、2.1 的 `subscriptions/listen`。
 >
 > **收录规则**：只收录 ① prux 已实现功能的 bug 修复/行为变更 ② 1.7.0→1.8.0 区间内 pi 新增的能力。
 > prux 没有、且在 1.7.0 之前就已存在的 pi 能力（llama.cpp provider、Bedrock、Codex WebSocket、
@@ -205,7 +206,7 @@ pi 的修复是让「Windows 键位默认值（`alt+v` 图片粘贴、`ctrl+q` f
 
 
 **本次已修**：`true_color` 在 `TERM` 以 `screen` 开头时直接 false（`PRUX_TRUE_COLOR` 覆盖仍优先）。
-#### 1.15 ⚠️ 引用块里的列表首行丢引用色，HTML/LaTeX 块在引用里用默认色
+#### 1.15 ✅ 引用块里的列表首行丢引用色，HTML/LaTeX 块在引用里用默认色
 
 **pi 1.8.0 Fixed**（#12663）。
 
@@ -215,6 +216,11 @@ pi 的修复是让「Windows 键位默认值（`alt+v` 图片粘贴、`ctrl+q` f
 
 **建议**：按「列表首行 + 引用内 HTML/LaTeX」两个场景各写一条 TestBackend 断言，先看实际输出再决定是
 否改成「按 `quote_depth` 统一着色」。
+
+
+**本次已修**：核对后 prux 本来就没这问题：`render_blockquote` 把每行内层 span **全部**重写成 `quote`
+样式（`markdown.rs` 的 `for sp in l.spans { line.push(Span::styled(sp.content, quote)); }`），列表项目与公式
+也跑不掉。新增 `blockquote_colors_list_bullets_and_math` 锁住这个行为（列表 + `$$` + HTML 三段）。
 
 #### 1.16 ✅ 预填输入框的光标在文本末尾
 
@@ -264,7 +270,7 @@ prux 的 `@` 补全走自己的目录遍历（`src/modes/tui/handlers/suggest.rs
 prux 用 Rust 的 `str::replace` 做模板占位替换（`src/core/export_html/export.rs:63-74`），替换串是字面量。
 **已满足**。
 
-#### 1.22 ⚠️ `/tree` 的分支摘要没带上「被放弃分支的最后一条用户/自定义消息」
+#### 1.22 ✅ `/tree` 的分支摘要没带上「被放弃分支的最后一条用户/自定义消息」
 
 **pi 1.8.0 Fixed**（#12576、#12577）：摘要曾漏掉选中的那条消息，于是永远说不清被放弃的分支想问什么；
 `session_before_tree` 的 `preparation.entriesToSummarize` 现在含该消息，`commonAncestorId` 是它的父节点。
@@ -277,7 +283,14 @@ commonAncestorId」口径不同。
 **建议**：按 pi 的定义重算（`commonAncestorId` = 目标节点的父节点，`entriesToSummarize` 含目标节点本身），
 补一条「在中间用户消息处回退」的摘要用例。
 
-#### 1.23 ⚠️ `/tree` 里选中「当前 leaf」的消息无反应
+
+**本次核对结果（无需改代码）**：prux 的 `abandoned` 是从**老分支**上 common ancestor 之后取的
+（`skip(1)`），而选中的用户消息就在那条老分支上、位于父节点之后，所以本来就被送进摘要——与 pi
+修完的 `entriesToSummarize` 口径一致。`session_before_tree` 的 `preparation.commonAncestorId` /
+`entriesToSummarize` 字段在 prux 里没有对应 hook（`on_boundary` 只覆盖 `turn_end` /
+`agent_before_settle`），那半属于结构性不适用。
+
+#### 1.23 ✅ `/tree` 里选中「当前 leaf」的消息无反应
 
 **pi 1.8.0 Fixed**：现在会移到该消息的父节点并把正文放回编辑器。
 
@@ -285,6 +298,15 @@ commonAncestorId」口径不同。
 「选中等于当前 leaf」的分支是否直接 return 需按实现核对。
 
 **建议**：与 1.22 一起改，两者共用同一段「切 leaf + 回填编辑器」逻辑。
+
+
+**本次已修**：`Agent::navigate_tree` 把「目标是 user 消息 → 取正文 + 上移到 parentId」挪到了
+`old_leaf == target_id` 的提前返回**之前**，再比 `old_leaf == effective_target`。于是选中当前 leaf 的
+用户消息会真的回到父节点并把正文交回编辑器（与其它用户消息一致）；非 user 条目仍是原行为。
+新增 `navigate_tree_on_current_leaf_user_message_moves_to_parent` 锁住。
+
+已知边界（既有，不在本次范围）：第一条用户消息没有 `parentId`，选中它本应把 leaf 清到 root，
+prux 仍是把它自己当目标。
 
 ### D. MCP / codemode / 扩展
 
@@ -326,7 +348,7 @@ commonAncestorId」口径不同。
 **prux 现状**：stdio MCP 用 `Command::new(env::expand(command))`（`src/extensions/mcp/manager.rs:884`），
 命令串整体当程序名，本来就与 Linux 行为一致；不存在注入面。**已满足**（差异只在报错文案）。
 
-#### 1.27 ⚠️ 终端消失时静默退出：不收尾会话、无退出码、下次启动无说明
+#### 1.27 ✅ 终端消失时静默退出：不收尾会话、无退出码、下次启动无说明
 
 **pi 1.8.0 Fixed**（#12317）：终端没有 SIGHUP 就消失（Windows 控制台宿主退出等）时，pi 曾立刻退出、
 不保存被中断的回合、不发 `session_shutdown`；现在走与 SIGHUP 相同的收尾（不写终端），最多 5 秒后以
@@ -339,6 +361,12 @@ commonAncestorId」口径不同。
 
 **建议**：终端消失分支改成走与 SIGHUP 相同的退出路径（复用 `install_shutdown_signal_handlers` 的收尾
 函数），退出码 129，原因写进 `crash_log` 供下次启动提示。
+
+
+**本次已修**：三条命中路径（`setup_terminal` 失败、`render_tick` 写失败、事件流读失败）统一走新增的
+`exit_on_dead_terminal()`：不写终端、不打印，写一条 `kind = "terminal"` 的崩溃记录（下次启动提示
+`prux exited because its terminal went away`），以退出码 129 结束；`break` 出来的那条仍走既有收尾
+（worker `Shutdown` 补 interrupted、OAuth 刷新落盘），只是把 OSC 7501 / OSC 7577 与 resume 打印跳过了。
 
 ### E. 其它已满足项（无需动手）
 
@@ -353,7 +381,7 @@ commonAncestorId」口径不同。
 
 ## 二、新增能力（1.7.0 → 1.8.0 首次出现）
 
-#### 2.1 🆕 MCP `2026-07-28` 无状态版本
+#### 2.1 ✅ MCP `2026-07-28` 无状态版本
 
 **pi 1.8.0 New Features**（#10416 / #12479）。要点：仍先发 `initialize`，只有**拒绝 initialize** 的服务器
 才切到 `server/discover` + 无状态修订；`mcp.json` 的 `protocol: "2026-07-28"` 强制该版本；
@@ -368,6 +396,16 @@ commonAncestorId」口径不同。
 **建议**：分两步。先加 `protocol` 配置项与「initialize 被拒 → server/discover」的回退（这一步让新服务器能用）；
 `subscriptions/listen` 的列表变更跟随单独排期，返回值落到现有的工具刷新路径上。
 
+**本次已修（第一步）**：`ServerEntry` 新增 `protocol`（`"auto"` / `"2026-07-28"`，其它值 `validate` 报错）；
+`manager.rs` 把「造 transport + 握手」抽成 `open_client(..., lifecycle)`，四条传输分支统一走
+`serve_with_lifecycle`。`protocol: "2026-07-28"` 只讲无状态修订（`Discover{V_2026_07_28}`）；缺省仍先发 legacy
+`initialize`，只有 `JsonRpcError` / `NoCompatibleProtocolVersion` 这类「服务器明确拒绝」才重建 transport
+（stdio 重新起进程）改用 `server/discover` 再试一次，传输层失败不重试。补了 e2e 用例
+`stdio_fixture_falls_back_to_the_stateless_handshake`（假服务器对 initialize 回 JSON-RPC error、对
+`server/discover` 回 DiscoverResult，之后 `tools/list` 正常）与 `only_rejected_initialize_triggers_the_stateless_retry`。
+`docs/extensions/mcp.md` 的字段表已加 `protocol`。
+**未做**：`subscriptions/listen` 的工具列表变更跟随（代码里留了 `shortcut:`）。
+
 #### 2.2 🆕 `mcp.json` 的 JSON Schema（`$schema` 提示）
 
 **pi 1.8.0 New Features**（#12563）：发布 `mcp.json` 的 schema，`mcpServers` 形状成为共享导出，
@@ -379,7 +417,13 @@ commonAncestorId」口径不同。
 **建议**：prux 已依赖 `jsonschema`（`src/extensions/subagent/workflow/structured_output.rs:18`）。
 低优先：先补 `"streamable-http"` 作为 `type` 的合法值，schema 发布另算（要不要对外发 URL 属于产品决定）。
 
-#### 2.3 🆕 扩展上报会话外的模型用量（pi 的 `pi.appendUsage()`）
+
+**本次已修（`streamable-http` 那半）**：核对了，prux 本来就不校验 `type`：未知字段全部落进
+`ServerEntry.extra`，`"type": "streamable-http"` 现在就能用。新增 `accepts_streamable_http_type_field`
+锁住（解析 + `validate` 通过 + `extra` 原样保留）。schema 发布**未做**：prux 没有对外发布 schema 的
+渠道（厂商 URL 是产品决定），且已依赖的 `jsonschema` 只用于 subagent 的输出校验。
+
+#### 2.3 ✅ 扩展上报会话外的模型用量（pi 的 `pi.appendUsage()`）
 
 **pi 1.8.0 New Features**（#12654）：扩展可以记录不属于会话消息的用量（如子代理的），底部栏花费与
 会话统计会计入。
@@ -390,20 +434,33 @@ commonAncestorId」口径不同。
 **建议**：在扩展 trait 加一个「追加用量」入口，落到会话的 usage 汇总（与 `Usage` 同结构），
 底部栏与 `/stats` 自然跟上。子代理扩展是首要使用者。
 
+**核对结论（不加通用 API）**：用户可见的效果已经有了——子代理扩展用 `manager::pool_usage()` 累计每次
+run 的 assistant usage（`src/extensions/subagent/manager.rs:392-427`），由下一个真实工具结果经
+`drain_pooled_usage()` 挂成该结果的 `usage`（`src/extensions/subagent.rs:860`），底部栏与 `/stats`
+汇总消息用量时自然计入。再加一个「扩展 trait 上报用量」的通用入口在 prux 里没有第二个消费者
+（扩展不能自己发起流式请求），属于死代码，故不加。
+
 #### 2.4 🆕 OpenRouter 的 `POST /images` 图片协议
 
 **pi 1.8.0 New Features + Breaking**：新增 `openrouter-images` = `POST <baseUrl>/images`
 （只在该端点提供的图片模型），旧的 chat-completions 图片协议改名 `openrouter-chat-images`；
 目录源按每个模型的 `endpoints` 在两者间选择。**这条与 3.1 是同一条改动**，实施时按 3.1 做。
 
-#### 2.5 🆕 classify / generateImages 的 `sessionId` 与新决策模型
+#### 2.5 ✅ classify / generateImages 的 `sessionId` 与新决策模型
 
 **pi 1.8.0 Added**：`ClassifierOptions` / `ImagesOptions` 加 `sessionId`；新增
 `jev-1.14`、`gemini-decision-1`、`gpt-6-luna-decision`（OpenCode Go / Zen）与 Baseten 的
 `bison-1`/`groundhog-1`/`elephant-1`/`mammoth-1`/`joey-1`；Zen 的 `jev-1.13`、`jev-1.13-free`
 改为支持图片输入、64K 上下文。
 
-**prux 现状**：模型数据已随 `assets/models/` 同步进来（见第四节），`sessionId` 缺失见 1.25。
+**prux 现状**：模型数据已随 `assets/models/` 同步进来（见第四节）。
+
+**核对结论（不加 options 字段）**：会话 id 已经能到请求头上——codemode 的 `resolve_model_call`
+（`src/extensions/codemode.rs:672-703`）把它透传给 `model_resolver::configured_model_of_type`，落到
+`ModelConfig.session_id`，再由 `provider_extra_headers` 发成 `x-opencode-session`
+（`src/core/provider.rs:854` 起，已有 `provider_extra_headers_include_opencode_session` 用例）。
+`ClassifierContext` / `ImageOptions` 是扩展可见的选项结构，但 prux 的扩展 API 没有
+`ctx.modelRegistry.classify()` 这类入口（1.25 已确认），加字段没人传，属于死代码，故不加。
 
 #### 2.6 ❌ 未加载的 llama.cpp 模型进 `/model`
 
@@ -414,7 +471,7 @@ commonAncestorId」口径不同。
 prux 没有 llama.cpp provider、没有 `--models-dir`、没有 router 探测（`SUPPORTED_PROVIDERS` 里没有，
 `grep -rn "models-dir" src/` 为空）。**不适用**。
 
-#### 2.7 ⚠️ 决策模型目录（数据已到，代码路径需核对）
+#### 2.7 ✅ 决策模型目录（数据已到，代码路径需核对）
 
 `assets/models/models.all.json` 已含 `openrouter` / `vercel-ai-gateway` 下的
 `typesafe/jev-1.14`、`google/gemini-decision-1`、`openai/gpt-6-luna-decisions` 与 Baseten 五个
@@ -428,6 +485,9 @@ prux 没有 llama.cpp provider、没有 `--models-dir`、没有 router 探测（
 
 
 **本次已修**：数据面已由 `make sync-models` 解决：`opencode` 有 `gpt-6-luna-decision`/`gemini-decision-1`/`jev-1.14`，`opencode-go` 有 `gemini-decision-1`/`gpt-6-luna-decision`/`jev-1.14`。`github-copilot` 的 `openai-decisions` 仍未实现，本轮未做。
+
+
+**补充核对（后一次）**：上面那句「`openai-decisions` 仍未实现」不成立。`src/core/provider/decisions.rs` 就是它的完整实现（`POST <base_url>/decisions`，带图片走一条 user 消息、`predicate` 把 true/false 含义拼进 instructions、504 不重试），`provider::classify` 在 `src/core/provider.rs:1097` 按 api 名直接分发，`cargo test --lib decisions::` 三条全过。`api_impls.rs` 的注释只列内置的**扩展可覆盖**实现，不是全部协议。因此 `github-copilot/gpt-6-luna-decisions` 现在就能用，无需改动。
 ---
 
 ## 三、移除与破坏性变更
@@ -459,7 +519,7 @@ pi 1.7.0 存进模型库的图片模型在读取时自动迁移。
 
 
 **本次已修**：已按端点拆分：chat completions 实现改名 `openrouter-chat-images`，新增 `generate_openrouter_images` 打 `POST <baseUrl>/images`（`prompt` / `response_format` / `aspect_ratio` / `resolution` / `input_references`，缺 `media_type` 直接失败），分发按 `api` 两名分流；补 `images_endpoint_sends_prompt_and_parses_b64_json` 与缺 MIME 两条用例；`assets/docs/{models,sdk,extensions,virtual-models}.md` 与 changelog 已写明自定义 `models.json` 要改 api 名。
-#### 3.2 🔧 `Session::open` 的 sessionDir 语义（与 1.9 同一处改动）
+#### 3.2 ✅ `Session::open` 的 sessionDir 语义（与 1.9 同一处改动）
 
 **pi 1.8.0 Breaking**：`SessionManager.open(path)` 不带 `sessionDir` 时新会话进「会话 cwd 的默认目录」；
 `usesDefaultSessionDir()` 语义改为「是否显式给过自定义目录」；新增 `getCustomSessionDir()`
@@ -470,7 +530,15 @@ prux 对应项：`Session` 只有解析后的 `session_dir`（`src/core/session_
 `open` 时填成文件父目录（`:605`），`create` 侧才用 `Option`（`:624`）。**没有** `get_custom_session_dir()`
 之类的访问器，`/resume` 的目录过滤直接比路径（`:823-831`、`:2880`）。
 
-#### 3.3 ❌ `getShellConfig()` 的 `commandTransport: "env"`（但同一根因在 prux 存在）
+**本次已修**：`Session` 新增 `custom_session_dir: Option<PathBuf>`——只有调用方显式给目录
+（`create_with` / `fork_impl` 的 `session_dir` 参数）才填，`open*` 出来的会话恒为 `None`；
+配套 `custom_session_dir()` 访问器与 `custom_session_dir_is_kept_only_when_given` 用例。
+`/new`（`src/modes/tui/worker.rs` 的 `dispatch_new_session`）改为优先用当前会话的自定义目录，
+没有才回落 `default_session_dir`，因此 `--session-dir` 启动的进程里新会话不再写回被打开文件的目录。
+`usesDefaultSessionDir()` 语义上的「是否给过自定义目录」即 `custom_session_dir().is_some()`。
+`/resume` 的目录过滤与「打开会话不再建目录」无需改动：`open_checked` 只读文件，不建目录。
+
+#### 3.3 ✅ `getShellConfig()` 的 `commandTransport: "env"`（同一根因已按环境变量方案修掉）
 
 **pi 1.8.0 Breaking**（#12340）：Windows 上 Git Bash 与其它 `bash.exe`（WSL 启动器除外）返回
 `commandTransport: "env"`，命令放进新导出的 `SHELL_COMMAND_ENV_VAR` 指向的环境变量，而不是拼在 `args`
@@ -483,6 +551,13 @@ prux 没有 shell config 抽象，但**同一个 bug 在 prux 里存在**：`src
 
 **建议**：`bash` 与 `powershell` 两个工具的 Windows 分支改成「命令经环境变量传给 shell」，
 Unix 分支保持不变；补一条「8KB+ 多行命令」的 Windows 用例（本机无 mingw，只能靠 CI）。
+
+**本次已修（bash 那半）**：`src/core/tools/bash.rs` 新增 `shell_script()` / `pass_command()`：Windows 上
+`-c` 只带固定启动脚本 `WINDOWS_ENV_COMMAND_RUNNER`（先校验 `PRUX_BASH_COMMAND` 在、再
+`eval -- "unset PRUX_BASH_COMMAND; $PRUX_BASH_COMMAND"`），命令本体经 `PRUX_BASH_COMMAND` 环境变量传给
+shell；沙箱包装器那条分支同样生效（子进程继承环境变量）。Unix 行为不变。补了
+`shell_script_matches_platform_command_transport` 用例。**Windows 侧未实测**（本机缺 mingw），需 CI 或
+真机验证 8KB+ 多行命令。`powershell` 未改：`-Command` 的截断阈值与 Git Bash 不同，本区间没有对应上游修复。
 
 #### 3.4 ⚠️ `opencode` 的默认模型仍是已删除的 `kimi-k2.7-code`
 

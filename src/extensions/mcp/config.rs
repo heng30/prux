@@ -35,6 +35,12 @@ use std::{
 use strum_macros::{EnumString, IntoStaticStr};
 use url::Url;
 
+/// `protocol` 字段取值：自动协商（等同不写该字段，先试 legacy `initialize`）。
+pub const PROTOCOL_AUTO: &str = "auto";
+
+/// `protocol` 字段取值：只讲 `2026-07-28` 无状态修订（`server/discover` 握手）。
+pub const PROTOCOL_2026_07_28: &str = "2026-07-28";
+
 /// 指定 `agent_dir` 下的 MCP 数据目录（测试可注入根目录）。
 /// MCP 数据目录相对 `agent_dir()` 的路径（存放 `mcp.json` / `cache.json` / `oauth.json`）。
 pub fn data_dir_for(agent_dir: &Path) -> PathBuf {
@@ -427,6 +433,10 @@ pub struct ServerEntry {
     /// 单次 RPC 超时（毫秒），默认 60_000。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_timeout_ms: Option<u64>,
+    /// 握手协议：`"auto"`（缺省，先试 legacy `initialize`，被拒绝再试无状态修订）
+    /// 或 `"2026-07-28"`（只讲无状态修订）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
     /// 工具白名单（非空时只暴露列出的工具）。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub include_tools: Vec<String>,
@@ -469,6 +479,14 @@ impl ServerEntry {
             _ => bail!(
                 "MCP server `{name}` must define command or url (a project-level entry without one only works as an override of a user-level server with the same name)"
             ),
+        }
+
+        if let Some(protocol) = &self.protocol
+            && !matches!(protocol.as_str(), PROTOCOL_AUTO | PROTOCOL_2026_07_28)
+        {
+            bail!(
+                "MCP server `{name}` has unsupported protocol `{protocol}`. Use \"auto\" or \"2026-07-28\""
+            )
         }
 
         if matches!(self.auth, Some(AuthSetting::Disabled(true))) {
@@ -1207,6 +1225,36 @@ mod tests {
         );
         assert!(remove_server(&paths, ConfigScope::User, "demo").unwrap());
         assert!(!remove_server(&paths, ConfigScope::User, "demo").unwrap());
+    }
+
+    /// `"type": "streamable-http"` 与其它未知字段一样原样保留，不影响校验（pi 1.8.0 #12563）。
+    #[test]
+    fn accepts_streamable_http_type_field() {
+        let raw = r#"{"type":"streamable-http","url":"https://example.com/mcp"}"#;
+        let entry: ServerEntry = serde_json::from_str(raw).unwrap();
+        entry.validate("demo").unwrap();
+        assert_eq!(
+            entry.extra.get("type").and_then(|v| v.as_str()),
+            Some("streamable-http")
+        );
+    }
+
+    /// `protocol` 只接受 `auto` 与 `2026-07-28`，其它值在 `validate` 时报错。
+    #[test]
+    fn protocol_accepts_auto_and_stateless_revision_only() {
+        for value in [None, Some("auto"), Some("2026-07-28")] {
+            let mut entry = stdio("tool");
+            entry.protocol = value.map(str::to_string);
+            entry.validate("demo").unwrap();
+        }
+
+        let mut entry = stdio("tool");
+        entry.protocol = Some("2025-11-25".to_string());
+        let error = entry.validate("demo").unwrap_err().to_string();
+        assert!(
+            error.contains("MCP server `demo` has unsupported protocol `2025-11-25`"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -105,6 +105,7 @@ MCP 服务器的工具**不会**被逐个注册成 prux 工具。无论配了多
 | `lifecycle` | `"persistent"` | 设 `persistent` 则跳过空闲断开 |
 | `idleTimeout` | number | 空闲多少分钟后断开，默认 `10` |
 | `requestTimeoutMs` | number | 单次 RPC 超时（毫秒），默认 `60000` |
+| `protocol` | `"auto"` \| `"2026-07-28"` | 握手协议：缺省 `auto` 先讲 legacy `initialize`，被服务器拒绝后再改讲 `2026-07-28` 无状态修订（`server/discover`）；写 `2026-07-28` 则只讲无状态修订，其它值报错 |
 | `includeTools` | string[] | 白名单：非空时只暴露列出的工具（精确名） |
 | `excludeTools` | string[] | 黑名单：优先级高于白名单 |
 | `disabled` | bool | `true` 则完全不连接、不暴露 |

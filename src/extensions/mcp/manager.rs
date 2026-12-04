@@ -21,9 +21,9 @@ use rmcp::{
     RoleClient, ServiceExt as _,
     model::{
         CallToolRequestParams, ClientInfo, ClientJsonRpcMessage, GetPromptRequestParams,
-        JsonObject, ReadResourceRequestParams,
+        JsonObject, ProtocolVersion, ReadResourceRequestParams,
     },
-    service::RunningService,
+    service::{ClientInitializeError, ClientLifecycleMode, ClientServiceExt as _, RunningService},
     transport::{
         StreamableHttpClientTransport, TokioChildProcess,
         auth::AuthClient,
@@ -871,14 +871,91 @@ fn stderr_log(path: &Path) -> Stdio {
     }
 }
 
-/// 建立与服务器的连接：配了 `command` 就起 stdio 子进程（stderr 落到日志文件，
-/// 超限时清空重写），否则走 Streamable HTTP（OAuth 模式要求已有登录凭据）。
-/// 启动/初始化失败时返回 `Err`。
+/// `2026-07-28` 无状态修订的握手模式：`server/discover` + 每请求自带元数据。
+fn stateless_lifecycle() -> ClientLifecycleMode {
+    ClientLifecycleMode::Discover {
+        preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+    }
+}
+
+/// `initialize` 失败是否属于「服务器明确拒绝握手」（回了 JSON-RPC 错误，或声称两端没有共同版本）。
+///
+/// 只有这两种值得换 `server/discover` 再试：传输层失败（子进程起不来、连接断开）说明服务器
+/// 根本没应答，重试一遍只是白等。
+fn refuses_initialize(error: &ClientInitializeError) -> bool {
+    matches!(
+        error,
+        ClientInitializeError::JsonRpcError(_)
+            | ClientInitializeError::NoCompatibleProtocolVersion { .. }
+    )
+}
+
+/// 建立与服务器的连接并按 `lifecycle` 完成握手。
+///
+/// shortcut: 只做了握手回退，`2026-07-28` 的 `subscriptions/listen` 工具列表变更跟随尚未实现，
+/// 服务器主动推 `notifications/tools/list_changed` 时仍需用户手动刷新。
 async fn connect(
     server_name: &str,
     server: &ServerEntry,
     credential_path: Option<PathBuf>,
     log_dir: &Path,
+) -> Result<Client> {
+    // `protocol: "2026-07-28"` 只讲无状态修订；`auto` / 不写仍先走 legacy `initialize`，
+    // 老服务器行为完全不变。
+    if server.protocol.as_deref() == Some(config::PROTOCOL_2026_07_28) {
+        return open_client(
+            server_name,
+            server,
+            credential_path,
+            log_dir,
+            stateless_lifecycle(),
+        )
+        .await
+        .with_context(|| {
+            format!("MCP server `{server_name}` refused the 2026-07-28 stateless handshake")
+        });
+    }
+
+    match open_client(
+        server_name,
+        server,
+        credential_path.clone(),
+        log_dir,
+        ClientLifecycleMode::Initialize,
+    )
+    .await
+    {
+        Ok(client) => Ok(client),
+        // 服务器明确拒绝 initialize：重建一份 transport 换成无状态修订再试一次。
+        Err(McpError::Connect(error)) if refuses_initialize(&error) => {
+            match open_client(
+                server_name,
+                server,
+                credential_path,
+                log_dir,
+                stateless_lifecycle(),
+            )
+            .await
+            {
+                Ok(client) => Ok(client),
+                Err(retry) => Err(McpError::Message(format!(
+                    "MCP server `{server_name}` refused initialize ({error}); 2026-07-28 retry failed: {retry}"
+                ))),
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// 造一份 transport 并按 `lifecycle` 握手：配了 `command` 就起 stdio 子进程（stderr 落到日志文件，
+/// 超限时清空重写），否则走 Streamable HTTP（OAuth 模式要求已有登录凭据）。
+/// 启动/初始化失败时返回 `Err`；回退重试要重新起进程，所以每种握手方式各调一次。
+async fn open_client(
+    server_name: &str,
+    server: &ServerEntry,
+    credential_path: Option<PathBuf>,
+    log_dir: &Path,
+    lifecycle: ClientLifecycleMode,
 ) -> Result<Client> {
     if let Some(command) = &server.command {
         let mut process = Command::new(env::expand(command));
@@ -906,7 +983,9 @@ async fn connect(
                     log_path.display()
                 )
             })?;
-        return Ok(ClientInfo::default().serve(transport).await?);
+        return Ok(ClientInfo::default()
+            .serve_with_lifecycle(transport, lifecycle)
+            .await?);
     }
 
     ensure_tls_crypto_provider();
@@ -937,7 +1016,9 @@ async fn connect(
             manager,
         );
         let transport = StreamableHttpClientTransport::with_client(client, transport_config);
-        return Ok(ClientInfo::default().serve(transport).await?);
+        return Ok(ClientInfo::default()
+            .serve_with_lifecycle(transport, lifecycle)
+            .await?);
     }
 
     let http_client = http_util::client_builder(None)
@@ -948,11 +1029,15 @@ async fn connect(
             LiveTokenClient::new(http_client, Arc::from(provider)),
             transport_config,
         );
-        return Ok(ClientInfo::default().serve(transport).await?);
+        return Ok(ClientInfo::default()
+            .serve_with_lifecycle(transport, lifecycle)
+            .await?);
     }
 
     let transport = StreamableHttpClientTransport::with_client(http_client, transport_config);
-    Ok(ClientInfo::default().serve(transport).await?)
+    Ok(ClientInfo::default()
+        .serve_with_lifecycle(transport, lifecycle)
+        .await?)
 }
 
 /// 探测服务器的 OAuth `WWW-Authenticate` 挑战（登录前调用）。
@@ -1400,6 +1485,63 @@ done
             result.content[0].as_text().unwrap().text,
             "hello from stdio"
         );
+        manager.disconnect_all().await;
+    }
+
+    /// 只有「服务器明确拒绝了 `initialize`」才值得换无状态修订重试；传输层失败不重试。
+    #[test]
+    fn only_rejected_initialize_triggers_the_stateless_retry() {
+        assert!(refuses_initialize(&ClientInitializeError::JsonRpcError(
+            rmcp::model::ErrorData::default()
+        )));
+        assert!(refuses_initialize(
+            &ClientInitializeError::NoCompatibleProtocolVersion {
+                client_supported: vec![ProtocolVersion::LATEST],
+                server_supported: vec![],
+            }
+        ));
+        assert!(!refuses_initialize(
+            &ClientInitializeError::ConnectionClosed("server exited".to_string())
+        ));
+    }
+
+    /// 缺省 `protocol` 时先试 legacy `initialize`；服务器用 JSON-RPC 错误拒绝后，
+    /// 重建 transport 改走 `2026-07-28` 无状态握手（`server/discover`）。
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stdio_fixture_falls_back_to_the_stateless_handshake() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
+      ;;
+    *'"method":"server/discover"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"ttlMs":0,"cacheScope":"public"}}\n' "$id"
+      ;;
+    *'"method":"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","description":"Echo text","inputSchema":{"type":"object"}}]}}\n' "$id"
+      ;;
+  esac
+done
+"#;
+        let manager = McpManager::with_paths(
+            loaded(
+                &temp,
+                ServerEntry {
+                    command: Some("sh".to_string()),
+                    args: vec!["-c".to_string(), script.to_string()],
+                    ..Default::default()
+                },
+            ),
+            temp.path().join("cache.json"),
+            Some(temp.path().join("oauth.json")),
+        );
+        let cancel = CancellationToken::new();
+        let tools = manager.list_tools(Some("demo"), &cancel).await.unwrap();
+        assert_eq!(tools[0].name, "echo");
         manager.disconnect_all().await;
     }
 
