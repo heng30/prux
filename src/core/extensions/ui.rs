@@ -215,6 +215,12 @@ pub enum ExtensionUiRequest {
         /// 自定义摘要指令；`None` = 用内置摘要提示词。
         instructions: Option<String>,
     },
+    /// 扩展请求宿主把它当前的底栏内容念回来（聊天里的 `/stat` 这类命令用）。
+    /// 宿主渲染后按 `id` 调 [`submit_ui_choice`] 回传纯文本；不认这个请求就不回。
+    FooterSnapshot {
+        /// 请求 id，回传时按它匹配。
+        id: u64,
+    },
     /// 请求重建工具列表（扩展工具可见性变化后，如 goal 激活/暂停时
     /// `get_goal`/`update_goal` 的显隐切换需要下一轮 compose 生效）。
     /// TUI 转 `AgentCommand::RebuildTools`；worker 空闲时执行，下一轮生效。
@@ -370,17 +376,33 @@ pub async fn ask_prompt_with_kind(
         return None;
     }
 
+    let title = title.into();
+    ask_host_text(
+        move |id| ExtensionUiRequest::Select {
+            id,
+            title,
+            options,
+            blocked_kind,
+        },
+        timeout,
+    )
+    .await
+}
+
+/// 请求宿主把一段界面状态渲染成文本回传（「把界面上的东西念出来」的命令用，如 `/stat`）。
+///
+/// `make` 拿到本次请求 id，要把它放进请求里；宿主按 id 调 [`submit_ui_choice`] 回传文本。
+/// 返回 `None`：没有宿主认领、宿主回传 `None`、或 `timeout` 到期。
+pub async fn ask_host_text(
+    make: impl FnOnce(u64) -> ExtensionUiRequest,
+    timeout: Option<Duration>,
+) -> Option<String> {
     let id = next_ui_id();
     let (tx, rx) = tokio::sync::oneshot::channel();
     waiters_guard().insert(id, tx);
     let _guard = WaiterGuard(id);
 
-    request_ui(ExtensionUiRequest::Select {
-        id,
-        title: title.into(),
-        options,
-        blocked_kind,
-    });
+    request_ui(make(id));
 
     // 发送端被丢弃只发生在异常路径（正常取消走 submit_ui_choice(id, None)）。
     let wait = async { rx.await.unwrap_or_default() };

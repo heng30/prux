@@ -21,6 +21,8 @@
 //! - **留意问卷**：轮询期间本扩展注册表单宿主，`ask_user_question` 的问卷同时发到聊天（等下一条
 //!   回复）和终端覆盖层，**先答的那边算数**：终端答完就收起聊天里那条问卷、`/channels stop` 即
 //!   卸掉宿主。回复一行一题（单选写编号或标签，多选用逗号分隔，其余文本按自由作答），`/cancel` 弃答。
+//! - **认几条命令**：`/help`（列命令，`/channels start` 之后也会主动发一遍）、`/stat`（把终端
+//!   底栏念回来）、`/new`、`/compact [指令]`；其余 `/xxx` 当普通用户消息进对话（见 [`CHAT_COMMANDS`]）。
 //!
 //! 配置在 `agent_dir()/extensions/channels.json`：
 //!
@@ -47,7 +49,8 @@ use crate::{
         extensions::{
             CommandHost, Extension, ExtensionCommand, ExtensionHook, ExtensionMode, ExtensionTool,
             ExtensionUiRequest, ForkProjectInfo, FormAnswer, FormQuestion, FormRequest,
-            FormResponse, SubcommandDef, ToolExecCtx, UiNotifyLevel, request_ui, set_form_host,
+            FormResponse, SubcommandDef, ToolExecCtx, UiNotifyLevel, ask_host_text, request_ui,
+            set_form_host,
         },
         provider::AgentMessage,
         tools::{ToolError, ToolResult},
@@ -76,6 +79,18 @@ const SUB_START: &str = "start";
 const SUB_STOP: &str = "stop";
 /// Telegram Bot API 基址
 const TELEGRAM_API_BASE: &str = "https://api.telegram.org";
+
+/// 聊天里可用的命令（`/help` 与 `/channels start` 的问候共用这一份）。
+const CHAT_COMMANDS: &[(&str, &str)] = &[
+    ("/help", "list the commands this chat accepts"),
+    ("/stat", "show what the terminal footer currently displays"),
+    ("/new", "start a new session"),
+    ("/compact [instructions]", "compact the context"),
+    (
+        "/cancel",
+        "decline the questionnaire currently waiting for an answer",
+    ),
+];
 
 /// 自声明工厂：linkme 分布式切片。
 #[linkme::distributed_slice(EXTENSION_FACTORIES)]
@@ -322,6 +337,13 @@ fn start() {
     }
 
     install_form_host();
+    // 刚接手的 chat 得知道这个 bridge 认哪些命令。
+    if let Some(chat) = chat_target() {
+        let hello = format!("channels: polling started for this chat.\n{}", help_text());
+        handle.spawn(async move {
+            send_text(chat, &hello).await;
+        });
+    }
     handle.spawn(poll_loop(token, cfg, rx));
 }
 
@@ -628,8 +650,8 @@ async fn poll_loop(
             }
 
             // 斜杠命令在本机执行，不进对话。
-            if let Some(reply) = run_command(text) {
-                send_text(chat, reply).await;
+            if let Some(reply) = run_command(text).await {
+                send_text(chat, &reply).await;
                 continue;
             }
 
@@ -645,30 +667,70 @@ async fn poll_loop(
     }
 }
 
-/// 斜杠命令在本机执行；返回回给用户的那句话（`None` = 不是命令）。
-fn run_command(text: &str) -> Option<&'static str> {
-    let (request, reply) = chat_command(text)?;
-    request_ui(request);
-    Some(reply)
+/// 聊天里能用的命令。
+enum ChatCommand {
+    /// `/help`：列出本 chat 认的命令。
+    Help,
+    /// `/stat`：把终端底栏的内容念回来。
+    Stat,
+    /// `/new`：开新会话。
+    New,
+    /// `/compact [指令]`：手动压缩。
+    Compact(Option<String>),
 }
 
-/// 聊天里的斜杠命令 → （入队的 UI 请求, 回给用户的那句话）；`None` = 不是命令。
-///
-/// 只认 `/new` 与 `/compact [指令]`：其余 `/xxx` 仍按普通用户消息进对话，
-/// 免得把 TUI 里那些需要面板或参数的命令半截执行掉。
-fn chat_command(text: &str) -> Option<(ExtensionUiRequest, &'static str)> {
+/// 解析聊天里的斜杠命令；`None` = 不是命令（按普通用户消息进对话）。
+fn chat_command(text: &str) -> Option<ChatCommand> {
     let (name, arg) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
     let arg = arg.trim();
     match name.to_ascii_lowercase().as_str() {
-        "/new" => Some((ExtensionUiRequest::NewSession, "New session started.")),
-        "/compact" => Some((
-            ExtensionUiRequest::Compact {
-                instructions: (!arg.is_empty()).then(|| arg.to_string()),
-            },
-            "Compacting the context...",
+        "/help" => Some(ChatCommand::Help),
+        "/stat" => Some(ChatCommand::Stat),
+        "/new" => Some(ChatCommand::New),
+        "/compact" => Some(ChatCommand::Compact(
+            (!arg.is_empty()).then(|| arg.to_string()),
         )),
         _ => None,
     }
+}
+
+/// 执行聊天里的斜杠命令；返回回给用户的那句话（`None` = 不是命令）。
+async fn run_command(text: &str) -> Option<String> {
+    match chat_command(text)? {
+        ChatCommand::Help => Some(help_text()),
+        ChatCommand::Stat => Some(match footer_snapshot().await {
+            Some(snapshot) => snapshot,
+            None => "channels: no footer data (the footer is only rendered in the terminal UI)"
+                .to_string(),
+        }),
+        ChatCommand::New => {
+            request_ui(ExtensionUiRequest::NewSession);
+            Some("New session started.".to_string())
+        }
+        ChatCommand::Compact(instructions) => {
+            request_ui(ExtensionUiRequest::Compact { instructions });
+            Some("Compacting the context...".to_string())
+        }
+    }
+}
+
+/// `/help` 与 `/channels start` 问候的正文：一行一条命令。
+fn help_text() -> String {
+    let mut out = String::from("channels commands:\n");
+    for (name, description) in CHAT_COMMANDS {
+        out.push_str(&format!("{name} — {description}\n"));
+    }
+    out.push_str("Anything else is sent to the agent as a user message.");
+    out
+}
+
+/// 问宿主（TUI）当前底栏的内容；没有宿主认领或超时返回 `None`。
+async fn footer_snapshot() -> Option<String> {
+    ask_host_text(
+        |id| ExtensionUiRequest::FooterSnapshot { id },
+        Some(Duration::from_secs(3)),
+    )
+    .await
 }
 
 /// 同一条错误只提示一次，成功一次后才允许再提示（避免每 5 秒刷屏）。
@@ -872,23 +934,31 @@ mod tests {
         assert_eq!(response.note, "because");
     }
 
-    /// 聊天里的命令只认 /new 与 /compact。
+    /// 聊天里的命令只认那几条，且不做前缀匹配。
     #[test]
-    fn chat_commands_are_limited_to_new_and_compact() {
-        assert!(matches!(
-            chat_command("/new"),
-            Some((ExtensionUiRequest::NewSession, _))
-        ));
+    fn chat_commands_are_limited_to_the_listed_ones() {
+        assert!(matches!(chat_command("/help"), Some(ChatCommand::Help)));
+        assert!(matches!(chat_command("/stat"), Some(ChatCommand::Stat)));
+        assert!(matches!(chat_command("/new"), Some(ChatCommand::New)));
         assert!(matches!(
             chat_command("/compact"),
-            Some((ExtensionUiRequest::Compact { instructions: None }, _))
+            Some(ChatCommand::Compact(None))
         ));
         assert!(matches!(
             chat_command("/compact focus on api changes"),
-            Some((ExtensionUiRequest::Compact { instructions: Some(text) }, _)) if text == "focus on api changes"
+            Some(ChatCommand::Compact(Some(text))) if text == "focus on api changes"
         ));
         assert!(chat_command("/quit").is_none());
         assert!(chat_command("/newer").is_none(), "不做前缀匹配");
+    }
+
+    /// `/help` 与 `/channels start` 的问候必须列全命令。
+    #[test]
+    fn help_text_lists_every_command() {
+        let help = help_text();
+        for (name, _) in CHAT_COMMANDS {
+            assert!(help.contains(name), "{name} 没出现在 help 里：{help}");
+        }
     }
 
     /// 只有提问的那个 chat 的回复才是答案，别人发的消息照旧注入对话。

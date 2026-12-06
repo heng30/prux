@@ -94,9 +94,10 @@ pub use tools::{
 };
 pub use ui::{
     DialogBlockedKind, ExtensionUiRequest, FormAnswer, FormOption, FormQuestion, FormRequest,
-    FormResponse, RichSpan, SelectOption, UiNotifyLevel, ask_form, ask_pending, ask_prompt,
-    ask_prompt_with_kind, form_host_ready, next_ui_id, render_custom_message, request_show_dock,
-    request_ui, set_form_host, set_ui_ready, submit_ui_choice, take_pending_ui, ui_ready,
+    FormResponse, RichSpan, SelectOption, UiNotifyLevel, ask_form, ask_host_text, ask_pending,
+    ask_prompt, ask_prompt_with_kind, form_host_ready, next_ui_id, render_custom_message,
+    request_show_dock, request_ui, set_form_host, set_ui_ready, submit_ui_choice, take_pending_ui,
+    ui_ready,
 };
 
 /// 扩展声明的 MCP 服务器条目：`(服务器名, 与 `mcp.json` 的 `mcpServers[name]` 同形的 JSON)`。

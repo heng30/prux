@@ -357,6 +357,8 @@ impl GuiApp {
             ExtensionUiRequest::Compact { instructions } => {
                 _ = self.cmd_tx.send(AgentCommand::Compact { instructions });
             }
+            // GUI 没有底栏：聊天里的 `/stat` 立即回「没底栏数据」，别让调用方干等超时。
+            ExtensionUiRequest::FooterSnapshot { id } => _ = submit_ui_choice(id, None),
             ExtensionUiRequest::RebuildTools => {
                 _ = self.cmd_tx.send(AgentCommand::RebuildTools);
             }

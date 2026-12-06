@@ -1567,6 +1567,22 @@ fn maybe_handle_extension_ui(shared: &Rc<RefCell<App>>) {
             st.working_kind = WorkingKind::Working;
             st.worker.prompt_batch(batch);
         }
+        core::extensions::ExtensionUiRequest::FooterSnapshot { id } => {
+            // 聊天里的 `/stat` 要把终端底栏念出去：用当前 footer 扩展渲一遍，纯文本回传。
+            // shortcut: 快照用固定宽度（真实宽度只在渲染期才有），120 列足够念给聊天看。
+            let lines = status::collect_footer_lines(&st, 120);
+            let text = lines
+                .iter()
+                .map(|line| {
+                    line.iter()
+                        .map(|span| span.text.as_str())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let text = text.trim().to_string();
+            _ = core::extensions::submit_ui_choice(id, (!text.is_empty()).then_some(text));
+        }
         core::extensions::ExtensionUiRequest::RebuildTools => {
             // 扩展工具可见性变化（如 goal 激活/暂停）后重建工具列表，下一轮生效。
             // 忙碌时 worker 会排队，安全。
