@@ -102,6 +102,44 @@ channels: running · token configured · replies to 1 chat(s)
 **多开 prux 时**：bot 只跟着你敲了 `/channels start` 的那个进程；别的进程即便开着 channels 扩展
 也不会去抢，它们要么没在轮询，要么会收到 409 报错——在你要用的那个进程里 `start` 即可。
 
+## 5. 问卷接管
+
+轮询运行期间，`ask_user_question` 的问卷除了照常弹在终端覆盖层上，还会发到 chat 里等一条回复：
+
+```
+The agent needs a few decisions from you.
+Reply with one line per question, in order: the option number, its label, or your own text.
+The (multi select) questions accept several picks: separate numbers with commas, e.g. 1, 3.
+/cancel to skip.
+
+1. Which database? [single select]
+  1) Postgres — solid, needs a server
+  2) SQLite — simple, single file
+
+2. Which extras? [multi select]
+  1) Cache — warm responses
+  2) Metrics — usage counters
+```
+
+- **一行一题**：第 1 行答第 1 题，依次往下；只有一道题时整条回复都算这题的答案（可以多行）；
+  多出来的行算整份问卷的备注；
+- **认编号也认标签**：写 `2`、`Postgres`（不区分大小写）都算选中；多选写 `1, 3`；认不出的词
+  当成自由作答原文交给模型；
+- **`/cancel`**：弃答，模型收到「用户拒绝回答」；
+- 问卷等作答期间，该 chat 发来的**任何**消息都算答案，不会再起新一轮对话；
+- **先答的那边算数**：在终端答完，聊天里那条问卷随即作废（之后再发消息就是普通消息）；
+  在聊天里答完，终端覆盖层自动收起。`/channels stop` 停掉轮询后问卷只弹在终端上。
+
+## 6. 从聊天里发命令
+
+只认两条，其它 `/xxx` 仍按普通用户消息进对话（不会误触发那些需要面板或参数的命令）：
+
+- `/new`：开一个新会话，等同在终端敲 `/new`；
+- `/compact`、`/compact <摘要指令>`：手动压缩上下文。
+
+命令执行后 bot 会回一句确认；**问卷等作答期间不生效**——那时候这个 chat 发来的任何消息都算答案，
+先答完或者发 `/cancel`。
+
 ## 行为边界
 
 - **单会话**：注入的是**当前会话**，扩展不另建会话；在 TUI 里切会话，后续消息跟到新会话。

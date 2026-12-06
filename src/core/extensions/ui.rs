@@ -207,6 +207,14 @@ pub enum ExtensionUiRequest {
     /// `restore_to_editor` 决定被回退的用户输入是否回填输入框（true = 回填供修改重发，
     /// false = 丢弃）；结果经 `App::on_rewind_done` 回执。
     RewindLastUserInput { restore_to_editor: bool },
+    /// 扩展请求开新会话（同 `/new`）：宿主清空会话级展示并开一轮新会话。
+    /// 供没有宿主访问权的路径使用（如 `channels` 从聊天收到的指令）。
+    NewSession,
+    /// 扩展请求手动压缩上下文（同 `/compact`）。
+    Compact {
+        /// 自定义摘要指令；`None` = 用内置摘要提示词。
+        instructions: Option<String>,
+    },
     /// 请求重建工具列表（扩展工具可见性变化后，如 goal 激活/暂停时
     /// `get_goal`/`update_goal` 的显隐切换需要下一轮 compose 生效）。
     /// TUI 转 `AgentCommand::RebuildTools`；worker 空闲时执行，下一轮生效。

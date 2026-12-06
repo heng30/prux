@@ -291,7 +291,7 @@ impl GuiApp {
     }
 
     /// `/new`：开新会话并清空当前展示。
-    fn slash_new(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn slash_new(&mut self, cx: &mut Context<Self>) {
         _ = self.cmd_tx.send(AgentCommand::NewSession);
         self.transcript.clear();
         self.flow_height.set(None);

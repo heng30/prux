@@ -17,7 +17,10 @@
 //!   （否则电脑端发起的一轮从一开始就无处可发）；
 //! - **默认不启用，且不自动连网**：需要用户自己建 bot、填 token，再在要接管的那个进程里
 //!   `/channels start`。同一个 bot token 只能被一个进程长轮询（第二个进程会撞 409），
-//!   自动启动等于让先起来的进程随机抢到它。
+//!   自动启动等于让先起来的进程随机抢到它；
+//! - **留意问卷**：轮询期间本扩展注册表单宿主，`ask_user_question` 的问卷同时发到聊天（等下一条
+//!   回复）和终端覆盖层，**先答的那边算数**：终端答完就收起聊天里那条问卷、`/channels stop` 即
+//!   卸掉宿主。回复一行一题（单选写编号或标签，多选用逗号分隔，其余文本按自由作答），`/cancel` 弃答。
 //!
 //! 配置在 `agent_dir()/extensions/channels.json`：
 //!
@@ -43,14 +46,14 @@ use crate::{
     core::{
         extensions::{
             CommandHost, Extension, ExtensionCommand, ExtensionHook, ExtensionMode, ExtensionTool,
-            ExtensionUiRequest, ForkProjectInfo, SubcommandDef, ToolExecCtx, UiNotifyLevel,
-            request_ui,
+            ExtensionUiRequest, ForkProjectInfo, FormAnswer, FormQuestion, FormRequest,
+            FormResponse, SubcommandDef, ToolExecCtx, UiNotifyLevel, request_ui, set_form_host,
         },
         provider::AgentMessage,
         tools::{ToolError, ToolResult},
     },
     extensions::{
-        EXTENSION_FACTORIES, ExtensionFactory, PRIORITY_CHANNELS, command_arg, util::notify_toast,
+        EXTENSION_FACTORIES, ExtensionFactory, PRIORITY_CHANNELS, command_arg, util::notify_plain,
     },
     modes::tui::handlers::register_host_command,
     utils::{http, truncate::truncate_chars},
@@ -61,7 +64,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 /// 扩展名
 const EXT: &str = "channels";
@@ -96,6 +99,16 @@ struct State {
     last_chat: Option<i64>,
     /// 本轮最后一条 assistant 的正文，settle 时发回去。
     pending_reply: Option<String>,
+    /// 已发到聊天的问卷；`None` = 没有问卷在等作答。
+    answering: Option<Answering>,
+}
+
+/// 一份发到聊天里的问卷：等下一条来自同一 chat 的消息当答案。
+struct Answering {
+    /// 问卷发到了哪个 chat（只吃同一 chat 的回复，避免串台）。
+    chat: i64,
+    /// 答案回传口；发送端被丢弃（`/channels stop`、回合 abort）即视为取消。
+    reply: oneshot::Sender<String>,
 }
 
 /// 取状态锁。
@@ -287,7 +300,7 @@ fn start() {
         cfg.telegram.bot_token_env.as_deref(),
         "TELEGRAM_BOT_TOKEN",
     ) else {
-        notify_toast(
+        notify_plain(
             "channels: no bot token configured (set telegram.botToken or TELEGRAM_BOT_TOKEN)",
             UiNotifyLevel::Warning,
         );
@@ -308,6 +321,7 @@ fn start() {
         st.running = Some(Running { shutdown: tx });
     }
 
+    install_form_host();
     handle.spawn(poll_loop(token, cfg, rx));
 }
 
@@ -317,9 +331,183 @@ fn stop() {
     if let Some(running) = running {
         _ = running.shutdown.send(true);
     }
+
     let mut st = lock();
     st.last_chat = None;
     st.pending_reply = None;
+    st.answering = None; // 丢掉答案槽：前面等作答的那个 future 收到 Err，问卷按取消处理。
+    drop(st);
+
+    set_form_host(None); // 交还问卷渲染权（不装宿主时 ask_user_question 退回 TUI 覆盖层）。
+}
+
+/// 注册表单宿主：轮询运行期间 `ask_user_question` 的问卷改走聊天。
+fn install_form_host() {
+    set_form_host(Some(Arc::new(|request: FormRequest| {
+        Box::pin(ask(request))
+    })));
+}
+
+/// 把问卷发到聊天并等一条回复当答案；发送失败、轮询被停、用户 `/cancel` 都返回 `None`。
+async fn ask(request: FormRequest) -> Option<FormResponse> {
+    let chat = chat_target()?;
+    let (tx, rx) = oneshot::channel();
+    lock().answering = Some(Answering { chat, reply: tx });
+    let _guard = AnswerGuard;
+
+    if !send_text(chat, &render(&request)).await {
+        return None;
+    }
+    let text = rx.await.ok()?;
+    if text.trim().eq_ignore_ascii_case("/cancel") {
+        return None;
+    }
+    Some(parse(&request, &text))
+}
+
+/// 答案槽的守卫：future 被丢弃（回合 abort / 发送失败）时也要清掉，
+/// 否则下一条消息会被当成答案吃掉、正常对话彻底卡住。
+struct AnswerGuard;
+
+impl Drop for AnswerGuard {
+    /// 清空答案槽（已被 [`deliver_answer`] 取走时是空操作）。
+    fn drop(&mut self) {
+        lock().answering = None;
+    }
+}
+
+/// 回复与问卷发到哪个 chat：最近给 bot 发过消息的那个，否则回退白名单首项。
+fn chat_target() -> Option<i64> {
+    let cfg = config::load();
+    lock()
+        .last_chat
+        .or_else(|| cfg.telegram.allowed_chat_ids.first().copied())
+}
+
+/// 问卷 → 聊天正文：先说清回复格式（单选 / 多选），再逐题列编号选项。
+fn render(request: &FormRequest) -> String {
+    let multi = request.questions.iter().any(|question| question.multi);
+    let mut out = String::from("The agent needs a few decisions from you.\n");
+    out.push_str(if request.questions.len() > 1 {
+        "Reply with one line per question, in order: the option number, its label, or your own text.\n"
+    } else {
+        "Reply with the option number, its label, or your own text.\n"
+    });
+    if multi {
+        out.push_str(
+            "The (multi select) questions accept several picks: separate numbers with commas, e.g. 1, 3.\n",
+        );
+    }
+    out.push_str("/cancel to skip.\n");
+
+    for (index, question) in request.questions.iter().enumerate() {
+        out.push_str(&format!(
+            "\n{}. {} [{}]\n",
+            index + 1,
+            question.question,
+            if question.multi {
+                "multi select"
+            } else {
+                "single select"
+            }
+        ));
+        for (slot, option) in question.options.iter().enumerate() {
+            out.push_str(&format!("  {}) {}", slot + 1, option.label));
+            if !option.description.is_empty() {
+                out.push_str(&format!(" — {}", option.description));
+            }
+            if let Some(preview) = option.preview.as_deref() {
+                out.push_str(&format!("\n     {}", preview.replace('\n', "\n     ")));
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// 聊天回复 → 结构化作答：多题时一行一题，多出来的行算整份问卷的备注。
+fn parse(request: &FormRequest, text: &str) -> FormResponse {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let single = request.questions.len() == 1;
+
+    let answers = request
+        .questions
+        .iter()
+        .enumerate()
+        .map(|(index, question)| {
+            // 只有一题时整条回复都算答案，多行自由作答不会被切碎。
+            let line = if single {
+                text.trim()
+            } else {
+                lines.get(index).copied().unwrap_or_default()
+            };
+            parse_line(question, line)
+        })
+        .collect();
+
+    FormResponse {
+        answers,
+        note: if single {
+            String::new()
+        } else {
+            lines
+                .get(request.questions.len())
+                .copied()
+                .unwrap_or_default()
+                .to_string()
+        },
+    }
+}
+
+/// 一题的回复：按编号 / 标签认选项，认不出的词并进自由作答。
+fn parse_line(question: &FormQuestion, line: &str) -> FormAnswer {
+    let mut answer = FormAnswer::default();
+    let mut free = Vec::new();
+
+    for token in line
+        .split([',', '，', '、', ';'])
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+    {
+        match pick(question, token) {
+            Some(label) if question.multi || answer.picked.is_empty() => answer.picked.push(label),
+            _ => free.push(token),
+        }
+    }
+
+    answer.custom = free.join(", ");
+    answer
+}
+
+/// 按 1 起的编号或标签（忽略大小写）匹配一个选项，返回它的标签。
+fn pick(question: &FormQuestion, token: &str) -> Option<String> {
+    if let Ok(index) = token.parse::<usize>()
+        && let Some(option) = index.checked_sub(1).and_then(|i| question.options.get(i))
+    {
+        return Some(option.label.clone());
+    }
+    question
+        .options
+        .iter()
+        .find(|option| option.label.eq_ignore_ascii_case(token))
+        .map(|option| option.label.clone())
+}
+
+/// 有问卷在等作答且回复来自提问的那个 chat 时，把它当答案吃掉；返回是否消费。
+fn deliver_answer(chat: i64, text: &str) -> bool {
+    let mut st = lock();
+    if st.answering.as_ref().is_none_or(|a| a.chat != chat) {
+        return false;
+    }
+    let Some(answering) = st.answering.take() else {
+        return false;
+    };
+    _ = answering.reply.send(text.to_string());
+    true
 }
 
 /// 长轮询主循环：拉更新 → 注入消息；收到关停信号即退出。
@@ -337,8 +525,8 @@ async fn poll_loop(
     }) {
         Ok(client) => client,
         Err(err) => {
-            notify_toast(
-                &format!("channels: cannot build HTTP client: {err}"),
+            notify_plain(
+                format!("channels: cannot build HTTP client: {err}"),
                 UiNotifyLevel::Error,
             );
             return;
@@ -426,11 +614,22 @@ async fn poll_loop(
                 // 但要在本机提示一次，否则「消息没反应」无从查起。
                 if !denied.contains(&chat) {
                     denied.push(chat);
-                    notify_toast(
-                        &format!("channels: ignoring chat {chat} (add it to allowedChatIds)"),
+                    notify_plain(
+                        format!("channels: ignoring chat {chat} (add it to allowedChatIds)"),
                         UiNotifyLevel::Warning,
                     );
                 }
+                continue;
+            }
+
+            // 有问卷在等答案时，这条消息就是答案，不再注入成新一轮对话。
+            if deliver_answer(chat, text) {
+                continue;
+            }
+
+            // 斜杠命令在本机执行，不进对话。
+            if let Some(reply) = run_command(text) {
+                send_text(chat, reply).await;
                 continue;
             }
 
@@ -446,12 +645,38 @@ async fn poll_loop(
     }
 }
 
+/// 斜杠命令在本机执行；返回回给用户的那句话（`None` = 不是命令）。
+fn run_command(text: &str) -> Option<&'static str> {
+    let (request, reply) = chat_command(text)?;
+    request_ui(request);
+    Some(reply)
+}
+
+/// 聊天里的斜杠命令 → （入队的 UI 请求, 回给用户的那句话）；`None` = 不是命令。
+///
+/// 只认 `/new` 与 `/compact [指令]`：其余 `/xxx` 仍按普通用户消息进对话，
+/// 免得把 TUI 里那些需要面板或参数的命令半截执行掉。
+fn chat_command(text: &str) -> Option<(ExtensionUiRequest, &'static str)> {
+    let (name, arg) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    let arg = arg.trim();
+    match name.to_ascii_lowercase().as_str() {
+        "/new" => Some((ExtensionUiRequest::NewSession, "New session started.")),
+        "/compact" => Some((
+            ExtensionUiRequest::Compact {
+                instructions: (!arg.is_empty()).then(|| arg.to_string()),
+            },
+            "Compacting the context...",
+        )),
+        _ => None,
+    }
+}
+
 /// 同一条错误只提示一次，成功一次后才允许再提示（避免每 5 秒刷屏）。
 fn report_once(reported: &mut Option<String>, message: String) {
     if reported.as_deref() == Some(message.as_str()) {
         return;
     }
-    notify_toast(&message, UiNotifyLevel::Warning);
+    notify_plain(&message, UiNotifyLevel::Warning);
     *reported = Some(message);
 }
 
@@ -463,57 +688,69 @@ fn spawn_reply(text: String) {
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    let cfg = config::load();
-    let Some(chat) = lock()
-        .last_chat
-        .or_else(|| cfg.telegram.allowed_chat_ids.first().copied())
-    else {
+    let Some(chat) = chat_target() else {
         return;
     };
+    handle.spawn(async move {
+        send_text(chat, &text).await;
+    });
+}
+
+/// 发一条文本到 chat（按配置截断）；返回是否发送成功，失败已 toast。
+async fn send_text(chat: i64, text: &str) -> bool {
+    let cfg = config::load();
     let Some(token) = config::resolve_credential(
         cfg.telegram.bot_token.as_deref(),
         cfg.telegram.bot_token_env.as_deref(),
         "TELEGRAM_BOT_TOKEN",
     ) else {
-        return;
+        return false;
     };
     let body = truncate_chars(
-        &text,
+        text,
         cfg.telegram.max_reply_chars.max(1),
         Some("\n\n[truncated]"),
         true,
     );
+    let Ok(client) = http::build_client_with_options(&http::ClientOptions {
+        timeout: Duration::from_secs(cfg.telegram.request_timeout_secs.max(1)),
+        user_agent: Some(concat!("prux/", env!("CARGO_PKG_VERSION"))),
+        proxy: cfg.telegram.proxy.as_deref(),
+        ..Default::default()
+    }) else {
+        return false;
+    };
 
-    handle.spawn(async move {
-        let Ok(client) = http::build_client_with_options(&http::ClientOptions {
-            timeout: Duration::from_secs(cfg.telegram.request_timeout_secs.max(1)),
-            user_agent: Some(concat!("prux/", env!("CARGO_PKG_VERSION"))),
-            proxy: cfg.telegram.proxy.as_deref(),
-            ..Default::default()
-        }) else {
-            return;
-        };
-        let url = format!("{TELEGRAM_API_BASE}/bot{token}/sendMessage");
-        let sent = client
-            .post(&url)
-            .json(&json!({ "chat_id": chat, "text": body }))
-            .send()
-            .await;
-        if let Ok(response) = sent
-            && !response.status().is_success()
-        {
+    let url = format!("{TELEGRAM_API_BASE}/bot{token}/sendMessage");
+    match client
+        .post(&url)
+        .json(&json!({ "chat_id": chat, "text": body }))
+        .send()
+        .await
+    {
+        Ok(response) if response.status().is_success() => true,
+        Ok(response) => {
             let summary = http::error_summary(response).await;
-            notify_toast(
-                &format!("channels: sendMessage failed: {summary}"),
+            notify_plain(
+                format!("channels: sendMessage failed: {summary}"),
                 UiNotifyLevel::Warning,
             );
+            false
         }
-    });
+        Err(err) => {
+            notify_plain(
+                format!("channels: sendMessage failed: {err}"),
+                UiNotifyLevel::Warning,
+            );
+            false
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::extensions::FormOption;
 
     /// 白名单判定：空名单 + 未放开 = 谁都不答；放开 = 谁都可以。
     #[test]
@@ -585,6 +822,111 @@ mod tests {
             "user 消息不该覆盖待发回复"
         );
         *lock() = State::default();
+    }
+
+    /// 聊天里的问卷开头要说清回复格式：单选写一个，多选逗号分隔。
+    #[test]
+    fn render_explains_the_reply_format() {
+        let both = render(&form(&[
+            ("Which?", false, &["a", "b"]),
+            ("Also?", true, &["x", "y"]),
+        ]));
+        assert!(both.contains("one line per question"), "{both}");
+        assert!(both.contains("separate numbers with commas"), "{both}");
+        assert!(both.contains("1. Which? [single select]"), "{both}");
+        assert!(both.contains("2. Also? [multi select]"), "{both}");
+        assert!(both.contains("/cancel to skip"), "{both}");
+
+        let single = render(&form(&[("Which?", false, &["a", "b"])]));
+        assert!(single.contains("Reply with the option number"), "{single}");
+        assert!(
+            !single.contains("multi select"),
+            "没多选就别提多选：{single}"
+        );
+    }
+
+    /// 一题一问：编号、标签、自由作答都能落到作答里。
+    #[test]
+    fn parse_picks_by_index_label_or_free_text() {
+        let request = form(&[("Which DB?", false, &["Postgres", "SQLite"])]);
+
+        let by_index = parse(&request, "2");
+        assert_eq!(by_index.answers[0].picked, vec!["SQLite"]);
+
+        let by_label = parse(&request, "postgres");
+        assert_eq!(by_label.answers[0].picked, vec!["Postgres"]);
+
+        let free = parse(&request, "DuckDB please");
+        assert!(free.answers[0].picked.is_empty());
+        assert_eq!(free.answers[0].custom, "DuckDB please");
+    }
+
+    /// 多题一行一题；多选按逗号拆；多出来的行算整份问卷的备注。
+    #[test]
+    fn parse_splits_lines_and_multi_select() {
+        let request = form(&[("Which?", true, &["a", "b"]), ("Why?", false, &["x", "y"])]);
+
+        let response = parse(&request, "1, b\nx\nbecause\n");
+        assert_eq!(response.answers[0].picked, vec!["a", "b"]);
+        assert_eq!(response.answers[1].picked, vec!["x"]);
+        assert_eq!(response.note, "because");
+    }
+
+    /// 聊天里的命令只认 /new 与 /compact。
+    #[test]
+    fn chat_commands_are_limited_to_new_and_compact() {
+        assert!(matches!(
+            chat_command("/new"),
+            Some((ExtensionUiRequest::NewSession, _))
+        ));
+        assert!(matches!(
+            chat_command("/compact"),
+            Some((ExtensionUiRequest::Compact { instructions: None }, _))
+        ));
+        assert!(matches!(
+            chat_command("/compact focus on api changes"),
+            Some((ExtensionUiRequest::Compact { instructions: Some(text) }, _)) if text == "focus on api changes"
+        ));
+        assert!(chat_command("/quit").is_none());
+        assert!(chat_command("/newer").is_none(), "不做前缀匹配");
+    }
+
+    /// 只有提问的那个 chat 的回复才是答案，别人发的消息照旧注入对话。
+    #[test]
+    fn answers_only_come_from_the_asking_chat() {
+        let _lock = test_lock();
+        *lock() = State::default();
+        let (tx, mut rx) = oneshot::channel();
+        lock().answering = Some(Answering { chat: 7, reply: tx });
+
+        assert!(!deliver_answer(8, "from someone else"));
+        assert!(deliver_answer(7, "1"));
+        assert_eq!(rx.try_recv().ok().as_deref(), Some("1"));
+        assert!(!deliver_answer(7, "second message"));
+        *lock() = State::default();
+    }
+
+    /// 构造一份问卷（每题只给标签，描述/预览留空）。
+    fn form(questions: &[(&str, bool, &[&str])]) -> FormRequest {
+        FormRequest {
+            message: String::new(),
+            questions: questions
+                .iter()
+                .map(|(question, multi, labels)| FormQuestion {
+                    question: question.to_string(),
+                    header: "H".to_string(),
+                    multi: *multi,
+                    options: labels
+                        .iter()
+                        .map(|label| FormOption {
+                            label: label.to_string(),
+                            description: String::new(),
+                            preview: None,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
     }
 
     /// 状态是进程级单例，触碰它的测试必须串行。

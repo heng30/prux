@@ -9,6 +9,8 @@
 //!
 //! **默认不启用**：它给模型加一个「先问再动手」的工具并改写系统提示的 Guidelines，
 //! 属用户显式开启的能力。**没有 UI 就不弹问卷**：非交互运行下工具返回 `no_ui` 错误。
+//! 终端覆盖层与表单宿主（聊天 / 编辑器）可以同时在场：两边都开，**先答的那边算数**，
+//! 另一边随后被撤掉（终端答完，聊天里那条问卷作废，之后的回复就是普通消息）。
 //!
 //! 与上游相比有意收窄的部分：备注是单行（覆盖层内联输入行只有一行）；`preview` 以纯文本
 //! 行显示在选项下方，不做并排预览框；不提供 i18n、折叠键、外部编辑器、RPC 宿主的原生
@@ -538,58 +540,76 @@ fn form_submitted(questions: &[Question], response: extensions::FormResponse) ->
     }
 }
 
-/// 工具入口：校验 → 交给表单宿主或入队覆盖层 → 等用户作答 → 组装结果。
+/// 工具入口：校验 → 覆盖层与表单宿主同时开 → 先答的那边算数 → 组装结果。
 async fn run(args: Value) -> ToolResult {
     let questions = match parse_questions(&args) {
         Ok(questions) => questions,
         Err((code, message)) => return reject(code, message),
     };
 
-    // 宿主能渲染结构化表单（ACP 客户端）时优先走表单：那边的问卷是多题一屏的，
-    // 覆盖层那套逐帧拉取 + 按键回传没有对应协议通道。
-    if extensions::form_host_ready() {
+    // 终端覆盖层与表单宿主可以同时在场：TUI/GUI 在终端开着，人却可能正拿着手机。两边都开，
+    // 先答的那边算数，另一边撤掉（远端由 future drop 作废）。
+    let overlay = if extensions::ui_ready() {
+        let id = next_ui_id();
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut guard = slot_guard();
+            if guard.is_some() {
+                return ToolResult::error(
+                    "Error: another questionnaire is already open — answer or cancel it first",
+                );
+            }
+
+            *guard = Some(Questionnaire {
+                id,
+                answers: questions.iter().map(|_| Answer::default()).collect(),
+                questions: questions.clone(),
+                global_note: String::new(),
+                tab: 0,
+                cursor: 0,
+                editing: None,
+                reply: Some(tx),
+            });
+        }
+        extensions::request_ui(ExtensionUiRequest::ShowOverlay { id });
+        Some((id, rx))
+    } else {
+        None
+    };
+
+    let host = extensions::form_host_ready();
+    let Some((id, rx)) = overlay else {
+        if !host {
+            return reject(
+                "no_ui",
+                "Error: UI not available (running in non-interactive mode)".to_string(),
+            );
+        }
         let outcome = extensions::ask_form(form_request(&questions)).await;
         return build_result(
             &questions,
             outcome.map(|response| form_submitted(&questions, response)),
         );
-    }
-
-    if !extensions::ui_ready() {
-        return reject(
-            "no_ui",
-            "Error: UI not available (running in non-interactive mode)".to_string(),
-        );
-    }
-
-    let id = next_ui_id();
-    let (tx, rx) = oneshot::channel();
-
-    {
-        let mut guard = slot_guard();
-        if guard.is_some() {
-            return ToolResult::error(
-                "Error: another questionnaire is already open — answer or cancel it first",
-            );
-        }
-
-        *guard = Some(Questionnaire {
-            id,
-            answers: questions.iter().map(|_| Answer::default()).collect(),
-            questions: questions.clone(),
-            global_note: String::new(),
-            tab: 0,
-            cursor: 0,
-            editing: None,
-            reply: Some(tx),
-        });
-    }
+    };
 
     let _guard = OverlayGuard(id);
-    extensions::request_ui(ExtensionUiRequest::ShowOverlay { id });
+    if !host {
+        return build_result(&questions, rx.await.ok().flatten());
+    }
 
-    let outcome = rx.await.ok().flatten();
-    build_result(&questions, outcome)
+    let mut form = Box::pin(extensions::ask_form(form_request(&questions)));
+    tokio::select! {
+        // 远端（聊天 / ACP 表单）先答：收起终端覆盖层，作答取远端那份。
+        response = &mut form => {
+            finish(id, None);
+            build_result(
+                &questions,
+                response.map(|response| form_submitted(&questions, response)),
+            )
+        }
+        // 终端先答：远端问卷随 future drop 一起作废（宿主的等待槽靠 Drop 清掉）。
+        result = rx => build_result(&questions, result.ok().flatten()),
+    }
 }
 
 /// 校验失败的统一结果：给模型的文案 + `cancelled: true` + 错误码。
@@ -1220,7 +1240,10 @@ fn parameters() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::extensions::{set_ui_ready, take_pending_ui};
+    use crate::core::extensions::{
+        FormAnswer, FormRequest, FormResponse, set_form_host, set_ui_ready, take_pending_ui,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// 串行化用例：问卷状态与 UI 就绪标志都是进程级全局态。
     fn lock() -> std::sync::MutexGuard<'static, ()> {
@@ -1643,6 +1666,96 @@ mod tests {
         assert!(result.text.contains("non-interactive"));
         assert_eq!(result.details.expect("details")["error"], "no_ui");
         assert!(take_pending_ui().is_none());
+    }
+
+    /// 远端（表单宿主）先答时，终端覆盖层必须收起、作答取远端那份。
+    #[test]
+    fn form_response_closes_the_overlay() {
+        let _g = lock();
+        while take_pending_ui().is_some() {}
+        set_ui_ready(true);
+        set_form_host(Some(Arc::new(|_request: FormRequest| {
+            Box::pin(async {
+                Some(FormResponse {
+                    answers: vec![FormAnswer {
+                        picked: vec!["b".to_string()],
+                        custom: String::new(),
+                    }],
+                    note: String::new(),
+                })
+            })
+        })));
+
+        let args = json!({ "questions": [question("Which?", false, &["a", "b"])] });
+        let (id, result) = block_on(async {
+            let waiting = tokio::spawn(async move { run(args).await });
+            let id = take_overlay_id().await;
+            (id, waiting.await.expect("tool task"))
+        });
+
+        let mut hidden = false;
+        while let Some(req) = take_pending_ui() {
+            if let ExtensionUiRequest::HideOverlay { id: closed } = req
+                && closed == id
+            {
+                hidden = true;
+            }
+        }
+        set_form_host(None);
+        set_ui_ready(false);
+
+        assert!(result.text.contains("\"Which?\"=\"b\""), "{}", result.text);
+        assert!(hidden, "远端作答后要收起终端覆盖层");
+        assert!(slot_guard().is_none(), "问卷槽要清空");
+    }
+
+    /// 终端先答时远端问卷作废：表单宿主的 future 被丢弃，工具不再等它。
+    #[test]
+    fn overlay_answer_drops_the_form_host() {
+        let _g = lock();
+        while take_pending_ui().is_some() {}
+        set_ui_ready(true);
+
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = dropped.clone();
+        set_form_host(Some(Arc::new(move |_request: FormRequest| {
+            let flag = flag.clone();
+            Box::pin(async move {
+                let _flag = DropFlag(flag);
+                std::future::pending::<Option<FormResponse>>().await
+            })
+        })));
+
+        let ext = AskUserQuestion;
+        let args = json!({ "questions": [question("Which?", false, &["a", "b"])] });
+        let result = block_on(async {
+            let waiting = tokio::spawn(async move { run(args).await });
+            let id = take_overlay_id().await;
+            assert!(ext.on_overlay_event(
+                id,
+                &OverlayEvent::Key {
+                    key: OverlayKey::Esc,
+                    input: None,
+                }
+            ));
+            waiting.await.expect("tool task")
+        });
+
+        set_form_host(None);
+        set_ui_ready(false);
+
+        assert_eq!(result.text, DECLINE);
+        assert!(dropped.load(Ordering::SeqCst), "终端答完后远端问卷必须作废");
+    }
+
+    /// 表单宿主 future 被丢弃时置位，用于证明远端问卷已作废。
+    struct DropFlag(Arc<AtomicBool>);
+
+    impl Drop for DropFlag {
+        /// 标记已丢弃。
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
     }
 
     /// 覆盖层只认领自己的 id，且提交页有可选行。

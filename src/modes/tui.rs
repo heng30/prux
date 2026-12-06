@@ -1532,6 +1532,16 @@ fn maybe_handle_extension_ui(shared: &Rc<RefCell<App>>) {
             st.pending_rewind_restore = restore_to_editor;
             st.worker.send(agent_actor::AgentCommand::Rewind);
         }
+        core::extensions::ExtensionUiRequest::NewSession => {
+            // 扩展请求开新会话：与用户敲 `/new` 完全同一条路径。
+            st.cmd_new();
+        }
+        core::extensions::ExtensionUiRequest::Compact { instructions } => {
+            // 扩展请求手动压缩：与 `/compact [指令]` 一样落到待执行标记，空闲时由
+            // `take_next_action` 发往 worker。
+            st.pending_compact = true;
+            st.compact_instructions = instructions;
+        }
         core::extensions::ExtensionUiRequest::RestartRun { message } => {
             // 扩展请求「中断并重开一轮」（如 hang-detect 检测到假死）：先丢弃进行中的
             // 回合，再把运行中 steer 注入箱里的排队消息与引导消息合成一个 user 批次立即重发。

@@ -352,6 +352,11 @@ impl GuiApp {
                 self.pending_rewind_restore = restore_to_editor;
                 _ = self.cmd_tx.send(AgentCommand::Rewind);
             }
+            // 扩展请求开新会话 / 手动压缩：与 `/new`、`/compact` 走同一条路径
+            ExtensionUiRequest::NewSession => self.slash_new(cx),
+            ExtensionUiRequest::Compact { instructions } => {
+                _ = self.cmd_tx.send(AgentCommand::Compact { instructions });
+            }
             ExtensionUiRequest::RebuildTools => {
                 _ = self.cmd_tx.send(AgentCommand::RebuildTools);
             }
