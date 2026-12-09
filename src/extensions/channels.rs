@@ -73,6 +73,8 @@ use tokio::sync::{oneshot, watch};
 const EXT: &str = "channels";
 /// 斜杠命令名
 const CMD: &str = "channels";
+/// `/channels status` 子命令：打印状态（与无参数等价）。
+const SUB_STATUS: &str = "status";
 /// `/channels start` 子命令：在当前进程内启动轮询
 const SUB_START: &str = "start";
 /// `/channels stop` 子命令：停掉轮询
@@ -183,6 +185,10 @@ impl Extension for Channels {
             busy_safe: true,
             subcommands: vec![
                 SubcommandDef {
+                    name: SUB_STATUS,
+                    description: "Show the current status",
+                },
+                SubcommandDef {
                     name: SUB_START,
                     description: "Start polling in this process",
                 },
@@ -217,7 +223,14 @@ impl Extension for Channels {
     }
 
     /// 按事件类型分发：记本轮最后一条 assistant 的正文，整轮结算时发回 Telegram。
+    ///
+    /// 只在本进程轮询中才动手：扩展启用（settings）不等于在轮询，没 start 时乱推
+    /// 会把终端里的一轮发到 `allowedChatIds`，用户既没发起也收不到任何回音。
     fn on_agent_event(&self, event: &Value) {
+        if lock().running.is_none() {
+            return;
+        }
+
         match event.get("type").and_then(Value::as_str) {
             Some("message_end") => {
                 let Some(raw) = event.get("message") else {
@@ -268,13 +281,13 @@ impl Extension for Channels {
 /// `/channels [start|stop]`：控制轮询并把当前状态写进聊天区（不锁 agent）。
 fn command_channels(host: &mut dyn CommandHost, raw: &str) -> bool {
     match command_arg(raw) {
-        "" => {}
+        "" | SUB_STATUS => {}
         SUB_START => start(),
         SUB_STOP => stop(),
         other => {
             host.push_message(
                 &format!(
-                    "Unknown /channels subcommand: {other}. Use `start`, `stop` or no argument."
+                    "Unknown /channels subcommand: {other}. Use `status`, `start`, `stop` or no argument."
                 ),
                 UiNotifyLevel::Warning,
             );
@@ -828,12 +841,22 @@ mod tests {
         assert!(tg.permits(43), "allowAllChats 放开一切");
     }
 
+    /// 子命令面板里 Enter 会执行高亮项：`status` 必须排首位，
+    /// 否则 `/channels ` 后随手一回车就把轮询拉起来了。
+    #[test]
+    fn status_comes_first_so_enter_on_the_panel_is_harmless() {
+        let subs = Channels.commands().remove(0).subcommands;
+        assert_eq!(subs[0].name, SUB_STATUS);
+        assert!(subs.iter().any(|s| s.name == SUB_START));
+    }
+
     /// 一轮结算后 pending_reply 必须被取走，不能重复发送。
     #[test]
     fn pending_reply_is_taken_once() {
         let _lock = test_lock();
         {
             let mut st = lock();
+            st.running = Some(running_state());
             st.pending_reply = Some("hello".to_string());
             st.last_chat = Some(7);
         }
@@ -848,6 +871,7 @@ mod tests {
         let _lock = test_lock();
         {
             let mut st = lock();
+            st.running = Some(running_state());
             st.pending_reply = Some("half an answer".to_string());
             st.last_chat = Some(7);
         }
@@ -861,6 +885,7 @@ mod tests {
     fn only_assistant_messages_are_tracked() {
         let _lock = test_lock();
         *lock() = State::default();
+        lock().running = Some(running_state());
         let ext = Channels;
 
         let assistant = AgentMessage {
@@ -884,6 +909,32 @@ mod tests {
             "user 消息不该覆盖待发回复"
         );
         *lock() = State::default();
+    }
+
+    /// 没轮询时不动聊天：扩展开着也不该把终端里的一轮推到 Telegram。
+    #[test]
+    fn nothing_is_tracked_without_polling() {
+        let _lock = test_lock();
+        *lock() = State::default();
+        let assistant = AgentMessage {
+            role: "assistant".to_string(),
+            ..AgentMessage::user_text("from the model")
+        };
+        Channels.on_agent_event(&json!({
+            "type": "message_end",
+            "message": serde_json::to_value(&assistant).unwrap(),
+        }));
+        assert!(
+            lock().pending_reply.is_none(),
+            "没 /channels start 就不该记回复"
+        );
+    }
+
+    /// 测试用的「轮询中」标记：只关心 `running` 这一位。
+    fn running_state() -> Running {
+        Running {
+            shutdown: watch::channel(false).0,
+        }
     }
 
     /// 聊天里的问卷开头要说清回复格式：单选写一个，多选逗号分隔。

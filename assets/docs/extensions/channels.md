@@ -89,7 +89,8 @@ token 的解析顺序：`botToken` 字面量 → `botToken` 若是 `$VAR` 则读
 
 - `/channels start`：在当前进程开始长轮询；没有 token 时只在聊天区提示，不连网；
 - `/channels stop`：停掉轮询，bot 交还给别的进程；
-- `/channels`（无参数）：打印一行当前状态。
+- `/channels status`（等同无参数的 `/channels`）：打印一行当前状态。
+- 敲 `/channels ` 弹出子命令候选时，`status` 排在最前面，回车只会打印状态；`start` 要自己选。
 
 ```
 channels: running · token configured · replies to 1 chat(s)
@@ -97,7 +98,10 @@ channels: running · token configured · replies to 1 chat(s)
 
 三段分别是轮询状态（`running` / `stopped`）、token 是否取到（`configured` / `missing`）、
 应答范围（`nobody (allowedChatIds is empty)` / `N chat(s)` / `any chat (allowAllChats)`）。
-这三个命令都不锁 agent，随时可以敲。
+这三条命令都不锁 agent，随时可以敲。
+
+**没 start 就什么都不发**：扩展开着但 `stopped` 时既不收消息，也不会把终端里的回合推到聊天——
+两边都没动静，不会只推一半。
 
 **多开 prux 时**：bot 只跟着你敲了 `/channels start` 的那个进程；别的进程即便开着 channels 扩展
 也不会去抢，它们要么没在轮询，要么会收到 409 报错——在你要用的那个进程里 `start` 即可。
