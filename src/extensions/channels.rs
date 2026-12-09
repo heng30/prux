@@ -128,6 +128,11 @@ struct Answering {
     reply: oneshot::Sender<String>,
 }
 
+/// 本进程当前是否在长轮询 Telegram（底栏据此显示图标；扩展开关打开但没 `start` 时为 `false`）。
+pub fn is_polling() -> bool {
+    lock().running.is_some()
+}
+
 /// 取状态锁。
 fn lock() -> MutexGuard<'static, State> {
     /// 进程级状态。

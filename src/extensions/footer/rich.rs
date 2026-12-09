@@ -2,7 +2,8 @@
 //!
 //! 行 1：git 分支（success）+ 模型（dim，reasoning 模型显示 `model:thinkingLevel`） +
 //!       上下文使用率（accent）+ 缓存命中率（accent，与使用率同色，仅 ` CH ` 前缀为 muted）（左）；
-//!       token 速率 + in/out + 费用 + 计划模式 + 交互数 + 耗时（右，各带主题色）。
+//!       token 速率 + in/out + 费用 + Telegram 桥（轮询中显示 📱）+ 计划模式 + 交互数 + 耗时
+//!       （右，各带主题色）。
 //! 行 2：目录 basename（左）；工具调用计数（右，插入序）+ LLM 调用计数（最右）。
 //!
 //! 状态维护对齐 footer.ts：
@@ -366,6 +367,10 @@ impl FooterExtension for RichFooter {
             SUCCESS.1,
             format!(" ${:.4}", cost),
         ));
+        // 只标「正在长轮询」：开关注释不到事实（见 channels::is_polling）
+        if crate::extensions::channels::is_polling() {
+            right.push(FooterSpan::new(MUTED.0, MUTED.1, " 📧"));
+        }
         if st.goal_active {
             right.push(FooterSpan::new(MUTED.0, MUTED.1, " 🎯 "));
             right.push(FooterSpan::new(DIM.0, DIM.1, "goal"));
