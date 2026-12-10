@@ -85,6 +85,9 @@ const MAX_TEXT_BYTES: usize = 100_000;
 /// 单台服务器的 `description` 拼进工具描述时的字符上限。
 const SERVER_DESCRIPTION_CHARS: usize = 120;
 
+/// 等浏览器回调请求的总时长上限。
+const CALLBACK_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// 管理器缓存的新鲜度：同一 cwd 的配置在这么久内不重复读盘。
 const MANAGER_TTL: Duration = Duration::from_secs(3);
 
@@ -602,9 +605,16 @@ fn omitted_line(omitted: usize) -> Option<String> {
     })
 }
 
-/// 只取第一行并去空白：服务器说明可能带多行，段落里只放一句。
+/// 说明摘要：跳过以冒号结尾的标题行（如 `Azure MCP server usage rules:`），取第一句正文；
+/// 全是标题行时回落第一行。说明可能带多行，摘要只放一句。
 fn first_line(text: &str) -> String {
-    text.lines().next().unwrap_or_default().trim().to_string()
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.next().unwrap_or_default();
+    let picked = std::iter::once(first)
+        .chain(lines)
+        .find(|line| !line.ends_with(':'))
+        .unwrap_or(first);
+    picked.to_string()
 }
 
 /// 服务器说明摘要（`name — description`），只列写了 `description` 的服务器。
@@ -615,7 +625,7 @@ fn server_summary(servers: &[(String, ServerEntry)]) -> String {
     let described: Vec<String> = servers
         .iter()
         .filter_map(|(name, server)| {
-            let description = server.description.as_deref()?.trim();
+            let description = first_line(server.description.as_deref()?);
             if description.is_empty() {
                 return None;
             }
@@ -1558,42 +1568,84 @@ pub async fn callback_listener(redirect_uri: &str) -> Result<Option<TcpListener>
     Ok(Some(listener))
 }
 
-/// 等待浏览器回调请求（最长 600s），解析请求行里的回调地址、回写一个 200 提示页，
-/// 返回相对于 `redirect_uri` 拼好的绝对回调 URL。超时、取消或请求非法时返回 `Err`。
+/// 等浏览器回调请求（最长 [`CALLBACK_TIMEOUT`]），解析请求行里的回调地址、回写一个 200 提示页，
+/// 返回相对于 `redirect_uri` 拼好的绝对回调 URL。
+///
+/// 只有路径与 `redirect_uri` 一致的目标才算回调：浏览器会先打 `/favicon.ico` 这类地址，对它回 400
+/// 并继续等下一个请求。以前第一个请求只要不是 URL 就把整次登录判失败。
 pub async fn receive_callback(
     listener: TcpListener,
     redirect_uri: &str,
     cancel: &CancellationToken,
 ) -> Result<String, String> {
-    let accepted = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err("MCP OAuth sign-in was cancelled".to_string()),
-        result = tokio::time::timeout(Duration::from_secs(600), listener.accept()) => result,
-    };
-
-    let (mut socket, _) = accepted
-        .map_err(|_| "MCP OAuth callback timed out".to_string())?
-        .map_err(|e| e.to_string())?;
-
-    let mut buffer = vec![0_u8; 16 * 1024];
-    let length = socket.read(&mut buffer).await.map_err(|e| e.to_string())?;
-    let request =
-        std::str::from_utf8(&buffer[..length]).map_err(|_| "invalid OAuth callback".to_string())?;
-    let target = request
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .ok_or_else(|| "invalid OAuth callback request line".to_string())?;
     let base = Url::parse(redirect_uri).map_err(|e| e.to_string())?;
-    let callback = base.join(target).map_err(|e| e.to_string())?.to_string();
+    let base_path = base.path().trim_end_matches('/');
+    let started = Instant::now();
 
+    loop {
+        let remaining = CALLBACK_TIMEOUT
+            .checked_sub(started.elapsed())
+            .filter(|left| !left.is_zero())
+            .ok_or_else(|| "MCP OAuth callback timed out".to_string())?;
+        let accepted = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err("MCP OAuth sign-in was cancelled".to_string()),
+            result = tokio::time::timeout(remaining, listener.accept()) => result,
+        };
+
+        let (mut socket, _) = accepted
+            .map_err(|_| "MCP OAuth callback timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+
+        let mut buffer = vec![0_u8; 16 * 1024];
+        let length = socket.read(&mut buffer).await.map_err(|e| e.to_string())?;
+        let request = match std::str::from_utf8(&buffer[..length]) {
+            Ok(request) => request,
+            Err(_) => {
+                answer(&mut socket, "400 Bad Request", "Malformed request.").await;
+                continue;
+            }
+        };
+        let callback = request
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|target| base.join(target).ok())
+            .filter(|url| url.path().trim_end_matches('/') == base_path)
+            .map(|url| url.to_string());
+
+        match callback {
+            Some(callback) => {
+                answer(
+                    &mut socket,
+                    "200 OK",
+                    "Login is complete. You can close this page.",
+                )
+                .await;
+                return Ok(callback);
+            }
+            None => {
+                answer(
+                    &mut socket,
+                    "400 Bad Request",
+                    "Not an OAuth callback; still waiting for the real one.",
+                )
+                .await;
+            }
+        }
+    }
+}
+
+/// 回写一个带示意页面的 HTTP 响应：`status` 是状态行里的码与原因，`body` 是页面正文。
+async fn answer(socket: &mut tokio::net::TcpStream, status: &str, body: &str) {
     _ = socket
         .write_all(
-            &format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!doctype html><title>{APP_NAME} MCP login</title><p>Login is complete. You can close this page.</p>").into_bytes()
+            format!(
+                "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!doctype html><title>{APP_NAME} MCP login</title><p>{body}</p>"
+            )
+            .as_bytes(),
         )
         .await;
-
-    Ok(callback)
 }
 
 #[cfg(test)]
@@ -1626,6 +1678,68 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.contains("cancelled"), "{error}");
+    }
+
+    /// 浏览器先要 `/favicon.ico` 这类非回调地址：回 400 并继续等真正的回调，而不是把登录判失败。
+    #[tokio::test]
+    async fn receive_callback_answers_400_and_keeps_waiting() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let cancel = CancellationToken::new();
+        let task = tokio::spawn(async move {
+            receive_callback(
+                listener,
+                &format!("http://127.0.0.1:{port}/callback"),
+                &cancel,
+            )
+            .await
+        });
+
+        let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        socket
+            .write_all(b"GET /favicon.ico HTTP/1.1\r\n\r\n")
+            .await
+            .unwrap();
+        let mut buffer = [0_u8; 1024];
+        let read = socket.read(&mut buffer).await.unwrap();
+        let page = String::from_utf8_lossy(&buffer[..read]).to_string();
+        assert!(page.starts_with("HTTP/1.1 400"), "{page}");
+        drop(socket);
+
+        let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        socket
+            .write_all(b"GET /callback?code=abc&state=xyz HTTP/1.1\r\n\r\n")
+            .await
+            .unwrap();
+        let read = socket.read(&mut buffer).await.unwrap();
+        let page = String::from_utf8_lossy(&buffer[..read]).to_string();
+        assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+
+        let callback = task.await.unwrap().unwrap();
+        assert!(callback.contains("code=abc"), "{callback}");
+    }
+
+    /// 说明以标题行开头时，摘要取第一句正文（标题不是摘要）。
+    #[test]
+    fn first_line_skips_heading_lines() {
+        assert_eq!(
+            first_line("What it does: caches things."),
+            "What it does: caches things."
+        );
+        assert_eq!(
+            first_line("Azure MCP server usage rules:\nUse it for resource lookups."),
+            "Use it for resource lookups."
+        );
+        assert_eq!(
+            first_line("\n  Docs lookup.  \nSecond line."),
+            "Docs lookup."
+        );
+        assert_eq!(first_line("Only a heading:"), "Only a heading:");
+        assert_eq!(first_line(""), "");
     }
 
     #[test]

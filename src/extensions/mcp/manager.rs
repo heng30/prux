@@ -20,7 +20,7 @@ use http::{HeaderName, HeaderValue};
 use rmcp::{
     RoleClient, ServiceExt as _,
     model::{
-        CallToolRequestParams, ClientInfo, ClientJsonRpcMessage, GetPromptRequestParams,
+        CallToolRequestParams, ClientConfig, ClientJsonRpcMessage, GetPromptRequestParams,
         JsonObject, ProtocolVersion, ReadResourceRequestParams,
     },
     service::{ClientInitializeError, ClientLifecycleMode, ClientServiceExt as _, RunningService},
@@ -49,7 +49,7 @@ use tokio::{process::Command, sync::Mutex};
 use tokio_util::sync::CancellationToken;
 
 /// rmcp 客户端服务类型别名。
-type Client = RunningService<RoleClient, ClientInfo>;
+type Client = RunningService<RoleClient, ClientConfig>;
 
 /// 缓存文件格式版本；不匹配时整份缓存作废重读。
 const CACHE_VERSION: u32 = 1;
@@ -947,6 +947,23 @@ async fn connect(
     }
 }
 
+/// 把 tokio `Command` 包成 rmcp 要的 `CommandWrap`。
+///
+/// Unix 上让子进程自成进程组：服务器自己退出后，rmcp 丢弃 transport 时走的是
+/// `killpg`，`npx` 这类包装器与自带管道的 helper 不会残留（Windows 上只会杀直接子进程）。
+fn command_wrap(process: Command) -> process_wrap::tokio::CommandWrap {
+    #[cfg(unix)]
+    {
+        let mut wrap = process_wrap::tokio::CommandWrap::from(process);
+        wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
+        wrap
+    }
+    #[cfg(not(unix))]
+    {
+        process_wrap::tokio::CommandWrap::from(process)
+    }
+}
+
 /// 造一份 transport 并按 `lifecycle` 握手：配了 `command` 就起 stdio 子进程（stderr 落到日志文件，
 /// 超限时清空重写），否则走 Streamable HTTP（OAuth 模式要求已有登录凭据）。
 /// 启动/初始化失败时返回 `Err`；回退重试要重新起进程，所以每种握手方式各调一次。
@@ -974,7 +991,7 @@ async fn open_client(
 
         // 子进程 stderr 必须脱离 prux 的终端：继承会让服务器日志直接写进 inline TUI 的滚动区，撕碎正在渲染的界面。
         let log_path = log_dir.join(format!("{server_name}.log"));
-        let (transport, _stderr) = TokioChildProcess::builder(process)
+        let (transport, _stderr) = TokioChildProcess::builder(command_wrap(process))
             .stderr(stderr_log(&log_path))
             .spawn()
             .with_context(|| {
@@ -983,7 +1000,7 @@ async fn open_client(
                     log_path.display()
                 )
             })?;
-        return Ok(ClientInfo::default()
+        return Ok(ClientConfig::default()
             .serve_with_lifecycle(transport, lifecycle)
             .await?);
     }
@@ -1016,7 +1033,7 @@ async fn open_client(
             manager,
         );
         let transport = StreamableHttpClientTransport::with_client(client, transport_config);
-        return Ok(ClientInfo::default()
+        return Ok(ClientConfig::default()
             .serve_with_lifecycle(transport, lifecycle)
             .await?);
     }
@@ -1029,13 +1046,13 @@ async fn open_client(
             LiveTokenClient::new(http_client, Arc::from(provider)),
             transport_config,
         );
-        return Ok(ClientInfo::default()
+        return Ok(ClientConfig::default()
             .serve_with_lifecycle(transport, lifecycle)
             .await?);
     }
 
     let transport = StreamableHttpClientTransport::with_client(http_client, transport_config);
-    Ok(ClientInfo::default()
+    Ok(ClientConfig::default()
         .serve_with_lifecycle(transport, lifecycle)
         .await?)
 }
@@ -1052,7 +1069,7 @@ pub async fn probe_oauth_challenge(server: &ServerEntry) -> Result<Option<String
         http_transport_config(server, &url, bearer_token(server).await?)?,
     );
 
-    match ClientInfo::default().serve(transport).await {
+    match ClientConfig::default().serve(transport).await {
         Ok(client) => {
             let _ = client.cancel().await;
             Ok(None)
@@ -1503,6 +1520,25 @@ done
         assert!(!refuses_initialize(
             &ClientInitializeError::ConnectionClosed("server exited".to_string())
         ));
+    }
+
+    /// stdio 服务器必须自成进程组：它自己退出后 rmcp 丢 transport 时走 `killpg`，
+    /// 包装器（`npx` 这类）与自带管道的 helper 才不会残留。
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stdio_child_runs_in_its_own_process_group() {
+        use nix::unistd::{Pid, getpgid, getpgrp};
+
+        let mut process = Command::new("sh");
+        process.args(["-c", "sleep 300"]);
+        let (transport, _stderr) = TokioChildProcess::builder(command_wrap(process))
+            .spawn()
+            .unwrap();
+        let pid = transport.id().unwrap();
+        let child_group = getpgid(Some(Pid::from_raw(pid as i32))).unwrap();
+        assert_eq!(child_group.as_raw(), pid as i32);
+        assert_ne!(child_group, getpgrp());
+        drop(transport);
     }
 
     /// 缺省 `protocol` 时先试 legacy `initialize`；服务器用 JSON-RPC 错误拒绝后，

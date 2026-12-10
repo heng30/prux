@@ -6,6 +6,7 @@
 //! - 键格式：`modifier+key`（`ctrl`/`shift`/`alt`/`super` 可组合；键 = 字母/数字/符号/特殊键）
 //! - [`KeybindingsManager::matches`]：crossterm `KeyEvent` ⇢ 动作 id（支持 kitty 键盘协议下的大小写 / Shift 归一）
 
+use crate::core::diagnostics;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::Value;
 use std::{
@@ -825,16 +826,45 @@ pub fn key_display(id: &str) -> Option<String> {
     get_global().display_for(id)
 }
 
-/// 读取 agent_dir/keybindings.json（`{ actionId: key | key[] }`）
+/// 读不出来或语法错误时登记一条诊断：此前静默回落默认键位，用户改错一个逗号只会看到
+/// 「键位没生效」而查不出根因。键里带文件 mtime，改过文件后 `/reload` 能再提示一次。
+fn report_unusable_config(path: &Path, reason: &str) {
+    let stamp = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_nanos())
+        .unwrap_or_default();
+    diagnostics::report(
+        format!("keybindings-json|{}|{stamp}", path.display()),
+        format!(
+            "could not use {}: {reason} (default keybindings are used)",
+            path.display()
+        ),
+    );
+}
+
+/// 读取 agent_dir/keybindings.json（`{ actionId: key | key[] }`）；文件不存在时静默用默认键位，
+/// 存在但读不出来/解析失败时登记诊断后照旧用默认键位。
 pub fn load_user_config(agent_dir: &Path) -> HashMap<String, Vec<String>> {
     let path = agent_dir.join("keybindings.json");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return HashMap::new();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return HashMap::new(),
+        Err(e) => {
+            report_unusable_config(&path, &e.to_string());
+            return HashMap::new();
+        }
     };
-    let Ok(v) = serde_json::from_str::<Value>(&text) else {
-        return HashMap::new();
+    let v = match serde_json::from_str::<Value>(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            report_unusable_config(&path, &e.to_string());
+            return HashMap::new();
+        }
     };
     let Some(obj) = v.as_object() else {
+        report_unusable_config(&path, "expected a JSON object");
         return HashMap::new();
     };
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
@@ -1114,6 +1144,31 @@ mod tests {
         let cfg = load_user_config(dir.path());
         assert!(!cfg.contains_key("$schema"), "{cfg:?}");
         assert_eq!(cfg.get("app.clear").unwrap(), &vec!["ctrl+q".to_string()]);
+    }
+
+    #[test]
+    fn unusable_user_config_is_reported_instead_of_silently_ignored() {
+        crate::core::diagnostics::reset();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("keybindings.json"),
+            r#"{ "app.clear": "ctrl+q", }"#,
+        )
+        .unwrap();
+        let cfg = load_user_config(dir.path());
+        assert!(cfg.is_empty());
+        let messages = crate::core::diagnostics::take_unreported();
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(messages[0].contains("keybindings.json"), "{messages:?}");
+        assert!(
+            messages[0].contains("default keybindings are used"),
+            "{messages:?}"
+        );
+
+        // 根不是对象也算用不了，同样要说
+        std::fs::write(dir.path().join("keybindings.json"), "[]").unwrap();
+        assert!(load_user_config(dir.path()).is_empty());
+        assert_eq!(crate::core::diagnostics::take_unreported().len(), 1);
     }
 
     #[test]

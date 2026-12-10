@@ -1601,13 +1601,13 @@ mod tests {
     #[test]
     fn find_model_detects_thinking_capabilities_for_uncatalogued_format() {
         let _ad = crate::test_support::AgentDirGuard::temp();
-        // hy3：目录无 thinkingFormat / supportsReasoningEffort → 探测为 openai + 接受 reasoning_effort，
+        // hy4：目录无 thinkingFormat / supportsReasoningEffort → 探测为 openai + 接受 reasoning_effort，
         // 且 off 映射为字符串 "none"（off 失效修复的输入条件）
-        let hy3 = find_model("opencode-go", "hy3").unwrap();
-        assert_eq!(hy3.thinking_format, "openai");
-        assert!(hy3.supports_reasoning_effort);
+        let hy4 = find_model("opencode-go", "hy4").unwrap();
+        assert_eq!(hy4.thinking_format, "openai");
+        assert!(hy4.supports_reasoning_effort);
         assert_eq!(
-            hy3.thinking_level_map
+            hy4.thinking_level_map
                 .as_ref()
                 .and_then(|m| m.get("off"))
                 .and_then(|v| v.as_deref()),
