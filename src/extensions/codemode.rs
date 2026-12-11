@@ -50,7 +50,7 @@ use tokio::sync::Semaphore;
 pub const TOOL_NAME: &str = "codemode";
 
 /// 扩展名
-const EXT: &str = "codemode";
+pub const EXT: &str = "codemode";
 
 /// 斜杠命令名（`/codemode`）
 const CMD: &str = "codemode";

@@ -14,7 +14,7 @@ impl GuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        if !extensions::is_extension_enabled(pet_ext::NAME) {
+        if !extensions::is_extension_active(pet_ext::NAME) {
             // 关掉扩展就丢掉解码好的帧，再开时重头来
             self.pet = None;
             return root;

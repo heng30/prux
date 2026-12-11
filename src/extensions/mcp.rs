@@ -19,20 +19,20 @@ pub mod error;
 pub mod manager;
 pub mod oauth;
 
+use super::codemode;
 use crate::{
     APP_NAME,
-    core::extensions::CommandHost,
     core::{
         agent_session::Agent,
         extensions::{
-            self, Extension, ExtensionCommand, ExtensionMode, ExtensionSubcommand, ExtensionTool,
-            ExtensionUiRequest, ForkProjectInfo, SubcommandDef, ToolAnnotations, ToolExecCtx,
-            ToolExposure, UiNotifyLevel, register_subcommand_handler,
+            self, CommandHost, Extension, ExtensionCommand, ExtensionMode, ExtensionSubcommand,
+            ExtensionTool, ExtensionUiRequest, ForkProjectInfo, SubcommandDef, ToolAnnotations,
+            ToolExecCtx, ToolExposure, UiNotifyLevel, register_subcommand_handler,
         },
         project_trust::is_project_trusted,
         provider::AgentMessage,
         session_manager::Session,
-        settings_manager::agent_dir,
+        settings_manager::{self, agent_dir},
         tools::{ToolError, ToolExecutionMode, ToolResult, ToolResultAttachment},
     },
     extensions::{
@@ -411,12 +411,16 @@ fn startup_message(cwd: &str) -> Option<String> {
 
 /// 按 `autoEnableCodemode`（默认开启）在有 `codemode` 系服务器时自动启用 codemode 扩展。
 ///
-/// 只把扩展从「未启用」改为「启用」；用户显式禁用过 codemode 时不覆盖（`is_extension_enabled`
-/// 只看当前启用态，因此这里只处理未启用的情况，且不写回 settings，重启后仍由用户设置决定）。
+/// 只把扩展从「未启用」改为「启用」；`disabledExtensions` 里显式禁用过 codemode 时不覆盖。
+/// 只在内存里改启用态，不写回 settings，重启后仍由用户设置决定。
 fn auto_enable_codemode() {
-    let cwd = cwd();
-    let trusted = is_project_trusted(&cwd, &agent_dir());
-    let Ok(loaded) = load_config_with_declarations(&cwd, trusted) else {
+    auto_enable_codemode_in(&cwd());
+}
+
+/// [`auto_enable_codemode`] 的实现，cwd 由调用方传入（测试用临时目录）。
+fn auto_enable_codemode_in(cwd: &Path) {
+    let trusted = is_project_trusted(cwd, &agent_dir());
+    let Ok(loaded) = load_config_with_declarations(cwd, trusted) else {
         return;
     };
 
@@ -434,8 +438,11 @@ fn auto_enable_codemode() {
         return;
     }
 
-    if !extensions::is_extension_enabled("codemode") {
-        extensions::set_extension_enabled("codemode", true);
+    let explicitly_disabled = settings_manager::read_disabled_extensions()
+        .iter()
+        .any(|n| n == codemode::EXT);
+    if !explicitly_disabled && !extensions::is_extension_enabled(codemode::EXT) {
+        extensions::set_extension_enabled(codemode::EXT, true);
     }
 }
 
@@ -464,12 +471,12 @@ fn enabled_servers() -> Option<Vec<(String, ServerEntry)>> {
 /// 这些服务器的工具模型看不到声明（`deferred` exposure），靠这段告诉模型“有这么几台
 /// 服务器、用 `tool_search` 才能拿到它们的工具”。全部服务器都是直接声明（默认的
 /// `direct`）、或都是 `codemode` 系（它们列在 `codemode` 段里，见 [`codemode_servers`]）、
-/// 或 MCP 扩展未启用时返回 `None`——那段就没必要占提示词。
+/// 或 MCP 扩展未启用 / 当前模式不可用时返回 `None`——那段就没必要占提示词。
 ///
 /// 每台服务器一行 `- <名字> (tool_search)`，写了 `description` 的再附一句摘要；
 /// 按名字排序，总长超过 [`MAX_SERVERS_SECTION_CHARS`] 时从末尾截断并补计数行。
 pub fn servers_section() -> Option<String> {
-    if !extensions::is_extension_enabled(EXT) {
+    if !extensions::is_extension_active(EXT) {
         return None;
     }
 
@@ -481,7 +488,7 @@ pub fn servers_section() -> Option<String> {
 /// 这些服务器的工具脚本经聚合的 `mcp` 工具调用，因此归在 `codemode` 段里、不再进 `mcp_servers`。
 /// 摘要为空串表示既没配 `description`、也没拿到握手时的 `instructions`。
 pub fn codemode_servers() -> Vec<(String, String)> {
-    if !extensions::is_extension_enabled(EXT) {
+    if !extensions::is_extension_active(EXT) {
         return Vec::new();
     }
 
@@ -1808,6 +1815,53 @@ mod tests {
             aggregate_exposure(&[entry(Some(config::McpExposure::Hidden))]),
             ToolExposure::Hidden
         );
+    }
+
+    /// `autoEnableCodemode`：有 codemode 系服务器才自动开启 codemode 扩展，
+    /// 且 `disabledExtensions` 里显式禁用过的 codemode 不被覆盖、也不写回 settings。
+    #[test]
+    fn auto_enable_codemode_respects_explicit_disable() {
+        let _lock = lock();
+        let _dir = AgentDirGuard::temp();
+        let _home = HomeGuard::temp();
+        let project = tempfile::tempdir().unwrap();
+        let cwd = project.path();
+
+        let mut server = ServerEntry {
+            url: Some("https://example.com/mcp".to_string()),
+            ..Default::default()
+        };
+        server.exposure = Some(config::McpExposure::Codemode);
+        config::add_server(
+            &config::ConfigPaths::discover(cwd),
+            config::ConfigScope::User,
+            "cm",
+            server,
+        )
+        .unwrap();
+
+        crate::core::extensions::register_extension(crate::extensions::codemode::Codemode);
+        assert!(!crate::core::extensions::is_extension_enabled("codemode"));
+
+        auto_enable_codemode_in(cwd);
+        assert!(crate::core::extensions::is_extension_enabled("codemode"));
+        assert!(
+            crate::core::settings_manager::read_disabled_extensions().is_empty(),
+            "自动开启只改内存，不写回 settings"
+        );
+
+        crate::core::settings_manager::write_disabled_extensions(&["codemode".to_string()])
+            .unwrap();
+        assert!(crate::core::extensions::set_extension_enabled(
+            "codemode", false
+        ));
+        auto_enable_codemode_in(cwd);
+        assert!(
+            !crate::core::extensions::is_extension_enabled("codemode"),
+            "显式禁用的 codemode 不应被自动开启"
+        );
+
+        _ = crate::core::extensions::unregister_extension("codemode");
     }
 
     /// 逐工具暴露：`hidden` 谁都看不到；`codemode` 系只对脚本调用可见。

@@ -1451,7 +1451,7 @@ fn extension_detail_lines(
     accent: Style,
     success: Style,
 ) -> Vec<Line<'static>> {
-    let enabled = core::extensions::is_extension_enabled(&layer.title);
+    let enabled = app.extension_state(&layer.title);
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(""));
     lines.push(Line::from(vec![

@@ -659,7 +659,7 @@ fn emit_plan_changed(enabled: bool) {
 /// 切换 plan mode，返回新状态（调用方负责 rebuild_tools 与提示；仅命令/快捷键触发）。
 /// 扩展被禁用时不切换（filter_tools 不生效，避免假只读）。
 pub fn toggle_enabled() -> bool {
-    if !core::extensions::is_extension_enabled("plan-mode") {
+    if !core::extensions::is_extension_active("plan-mode") {
         return is_enabled();
     }
 
@@ -685,7 +685,7 @@ pub fn toggle_enabled() -> bool {
 /// 直接设置 plan mode 开关（--plan 经 apply_cli_flag 调用）。开启时若扩展被禁用则忽略
 /// （未启用扩展的 flag 不注入，此守卫为防御性兜底）；关闭总是允许。
 pub fn set_enabled(enabled: bool) {
-    if enabled && !core::extensions::is_extension_enabled("plan-mode") {
+    if enabled && !core::extensions::is_extension_active("plan-mode") {
         return;
     }
 
@@ -723,7 +723,7 @@ fn keybinding_toggle(app: &mut App) {
 }
 
 fn toggle_plan_ui(host: &mut dyn CommandHost) {
-    if !core::extensions::is_extension_enabled("plan-mode") {
+    if !core::extensions::is_extension_active("plan-mode") {
         return;
     }
 
@@ -734,7 +734,7 @@ fn toggle_plan_ui(host: &mut dyn CommandHost) {
 /// 确保进入 plan mode（已开启则不动）。
 /// 扩展被禁用时不动作（同 [`toggle_plan_ui`] 的兜底）。
 fn enable_plan_ui(host: &mut dyn CommandHost) {
-    if !core::extensions::is_extension_enabled("plan-mode") || is_enabled() {
+    if !core::extensions::is_extension_active("plan-mode") || is_enabled() {
         return;
     }
 
@@ -924,7 +924,7 @@ impl Extension for PlanMode {
     fn on_enabled_changed(&self, enabled: bool) {
         // /extension 面板开关：禁用时强制关停并清状态。
         // 直接清状态而非走 set_enabled（该入口校验扩展启用状态，禁用后
-        // is_extension_enabled 已为 false，无法在此强制关闭）。
+        // is_extension_active 已为 false，无法在此强制关闭）。
         if !enabled {
             let mut st = state().lock();
             st.enabled = false;

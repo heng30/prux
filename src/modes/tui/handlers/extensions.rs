@@ -79,8 +79,8 @@ impl App {
             .push(PanelKind::ExtensionDetail, name, Vec::new());
     }
 
-    /// 面板项当前显示状态：草稿优先（未保存的切换只影响面板勾选）
-    pub(super) fn extension_state(&self, name: &str) -> bool {
+    /// 面板项当前显示状态：草稿优先（未保存的切换只影响面板勾选与详情徽标）
+    pub(crate) fn extension_state(&self, name: &str) -> bool {
         self.extension_draft
             .iter()
             .rev()
