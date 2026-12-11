@@ -26,8 +26,8 @@ use crate::{
 };
 use app::GuiApp;
 use gpui::{
-    App, AppContext, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowOptions, px, size,
+    App, AppContext, Bounds, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions, px, size,
 };
 use std::{borrow::Cow, sync::Arc, time::Duration};
 use theme::Theme;
@@ -136,7 +136,7 @@ pub fn run(startup: Startup, rt: &Handle) {
             )
         });
 
-        _ = cx.open_window(options, move |window, cx| {
+        cx.open_window(options, move |window, cx| {
             // Wayland 后端不会用 `TitlebarOptions::title` 设标题，得显式设一次
             window.set_window_title(APP_NAME);
 
@@ -148,7 +148,8 @@ pub fn run(startup: Startup, rt: &Handle) {
             let focus = view.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
             view
-        });
+        })
+        .detach_and_log_err(cx);
     });
 
     core::extensions::set_ui_ready(false);
