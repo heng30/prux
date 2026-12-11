@@ -223,7 +223,7 @@ nix = { version = "0.32", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-xcap = { version = "0.9", default-features = false }
+xcap = { version = "0.10", default-features = false }
 rppal = { version = "0.22", default-features = false }
 enigo = { version = "0.6", default-features = false, features = ["wayland"] }
 zbus = { version = "6.6", default-features = false, features = [
@@ -232,7 +232,7 @@ zbus = { version = "6.6", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-xcap = { version = "0.9", default-features = false }
+xcap = { version = "0.10", default-features = false }
 enigo = { version = "0.6", default-features = false }
 raw-window-handle = { version = "0.6", default-features = false }
 windows = { version = "0.101", default-features = false, features = [
@@ -245,7 +245,7 @@ windows = { version = "0.101", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-xcap = { version = "0.9", default-features = false }
+xcap = { version = "0.10", default-features = false }
 enigo = { version = "0.6", default-features = false }
 core-graphics = { version = "0.25", default-features = false, features = [
   "highsierra",
