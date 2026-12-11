@@ -76,7 +76,7 @@ fn children_of(uia: &IUIAutomation, element: &IUIAutomationElement) -> Vec<IUIAu
 
 /// 读一个字符串属性（失败时为空串）。
 fn bstr(value: windows::core::Result<BSTR>) -> String {
-    value.map(|v| v.to_string()).unwrap_or_default()
+    value.map(|v| v.display().to_string()).unwrap_or_default()
 }
 
 /// 读出元素的一句话角色名（本地化控件类型）。
@@ -398,7 +398,7 @@ pub async fn read_text(target: &NodeId) -> Result<String, String> {
         let text = range
             .GetText(-1)
             .map_err(|e| format!("{} text could not be read: {e}", target.name))?;
-        Ok(text.to_string())
+        Ok(text.display().to_string())
     }
 }
 
