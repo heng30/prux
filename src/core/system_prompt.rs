@@ -417,7 +417,8 @@ mod tests {
         }
     }
 
-    /// 2.17：已启用的 MCP 服务器里，工具不直接声明的那些出现在系统提示的 `mcp_servers` 段；
+    /// 2.17：`deferred` 暴露的服务器出现在 `mcp_servers` 段，`codemode` 系的进 `codemode` 段
+    /// （后者由 codemode 扩展自己渲染，这里只确认它不再重复出现在 `mcp_servers`）；
     /// 没有这类服务器（或 MCP 扩展没启用）时整段不出现。
     #[test]
     fn mcp_servers_section_lists_indirect_servers() {
@@ -447,7 +448,7 @@ mod tests {
         let prompt = build_system_prompt(&options());
         assert!(!prompt.contains("<mcp_servers>"), "{prompt}");
 
-        // codemode exposure：进这段
+        // codemode exposure：归 `codemode` 段，不进 `mcp_servers`
         crate::extensions::mcp::config::add_server(
             &paths,
             crate::extensions::mcp::config::ConfigScope::User,
@@ -461,10 +462,28 @@ mod tests {
         )
         .unwrap();
         let prompt = build_system_prompt(&options());
+        assert!(!prompt.contains("<mcp_servers>"), "{prompt}");
+        assert!(!prompt.contains("docs-server"), "{prompt}");
+
+        // deferred exposure：进这段，并带一句摘要
+        crate::extensions::mcp::config::add_server(
+            &paths,
+            crate::extensions::mcp::config::ConfigScope::User,
+            "search-server",
+            crate::extensions::mcp::config::ServerEntry {
+                command: Some("echo".to_string()),
+                exposure: Some(crate::extensions::mcp::config::McpExposure::Deferred),
+                description: Some("Search lookup".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let prompt = build_system_prompt(&options());
         assert!(
-            prompt.contains("<mcp_servers>\nMCP servers whose tools are not declared to you. Call the tools of `codemode` servers from codemode scripts.\n- docs-server (codemode): Documentation lookup\n</mcp_servers>"),
+            prompt.contains("<mcp_servers>\nMCP servers whose tools are not declared to you. Load the tools of `tool_search` servers with `tool_search`.\n- search-server (tool_search): Search lookup\n</mcp_servers>"),
             "{prompt}"
         );
+        assert!(!prompt.contains("docs-server"), "{prompt}");
         assert!(!prompt.contains("direct-one"), "{prompt}");
 
         // MCP 扩展禁用后整段消失

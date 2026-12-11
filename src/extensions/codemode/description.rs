@@ -244,13 +244,15 @@ pub fn create_description() -> String {
 ///
 /// - 命名空间一行一个（含只含 deferred 工具的命名空间），后面跟该命名空间内被选中的声明；
 /// - 无命名空间的工具拼成一行名字；
-/// - 没有任何可调工具时返回 `None`（不输出空段）。
+/// - `mcp_servers`（`codemode` exposure 的 MCP 服务器，`(名字, 摘要)`）一台一行列在末尾；
+/// - 没有任何可调工具、也没有 MCP 服务器时返回 `None`（不输出空段）。
 pub fn create_section(
     callable: &[&ExtensionTool],
     deferred: &HashSet<String>,
     inline_budget: usize,
+    mcp_servers: &[(String, String)],
 ) -> Option<String> {
-    if callable.is_empty() {
+    if callable.is_empty() && mcp_servers.is_empty() {
         return None;
     }
 
@@ -303,6 +305,20 @@ pub fn create_section(
         }
     }
 
+    if !mcp_servers.is_empty() {
+        lines.push(
+            "MCP servers whose tools scripts can call through the `mcp` tool (search, describe, call):"
+                .to_string(),
+        );
+        for (name, summary) in mcp_servers {
+            lines.push(if summary.is_empty() {
+                format!("- {name}")
+            } else {
+                format!("- {name}: {summary}")
+            });
+        }
+    }
+
     Some(lines.join("\n"))
 }
 
@@ -316,6 +332,8 @@ pub fn create_section(
 /// - `is_direct`：按工具名回答它在 `declared` 里是否 `direct` 曝光；决定 `codemode` 段列哪些工具、
 ///   `only` 模式下隐藏哪些声明
 /// - `deferred`：可调但默认不内联的工具名（预算足够时也不内联）
+/// - `mcp_servers`：`codemode` exposure 的 MCP 服务器 `(名字, 摘要)`，列在段末尾
+#[allow(clippy::too_many_arguments)] // 都是一个调用点的装配参数，拆成结构体只会多一层壳
 pub fn build_loadout(
     codemode_tool_name: &str,
     declared: &[ExtensionTool],
@@ -324,6 +342,7 @@ pub fn build_loadout(
     deferred: &HashSet<String>,
     mode: Mode,
     inline_budget: usize,
+    mcp_servers: &[(String, String)],
 ) -> Loadout {
     let callable_refs: Vec<&ExtensionTool> = callable.iter().collect();
     let callable_names: HashSet<&str> = callable.iter().map(|t| t.name.as_str()).collect();
@@ -353,7 +372,7 @@ pub fn build_loadout(
         .copied()
         .filter(|t| mode == Mode::Only || !is_direct(&t.name))
         .collect();
-    let sections = create_section(&listed, deferred, inline_budget)
+    let sections = create_section(&listed, deferred, inline_budget, mcp_servers)
         .map(|body| vec![(codemode_tool_name.to_string(), body)])
         .unwrap_or_default();
 
@@ -411,7 +430,7 @@ mod tests {
             tool("bash", "Run a command", None),
         ];
         let refs: Vec<&ExtensionTool> = tools.iter().collect();
-        let text = create_section(&refs, &HashSet::new(), 0).unwrap();
+        let text = create_section(&refs, &HashSet::new(), 0, &[]).unwrap();
         assert!(
             text.contains("Tools scripts can call: read, bash"),
             "{text}"
@@ -424,7 +443,7 @@ mod tests {
     fn section_inlines_declarations_within_budget() {
         let tools = [tool("read", "Read a file", None)];
         let refs: Vec<&ExtensionTool> = tools.iter().collect();
-        let text = create_section(&refs, &HashSet::new(), 10_000).unwrap();
+        let text = create_section(&refs, &HashSet::new(), 10_000, &[]).unwrap();
         assert!(text.contains("codemode tool declaration:"), "{text}");
         assert!(text.contains("### `read`"), "{text}");
         // 声明展示后就不再重复列名
@@ -440,7 +459,7 @@ mod tests {
             tool("mcp__a__y", "B", Some("ologs")),
         ];
         let refs: Vec<&ExtensionTool> = tools.iter().collect();
-        let text = create_section(&refs, &HashSet::new(), 0).unwrap();
+        let text = create_section(&refs, &HashSet::new(), 0, &[]).unwrap();
         assert!(text.contains("Tools scripts can call: read"), "{text}");
         assert!(text.contains("- ologs (2 tools)"), "{text}");
         let listed = text.find("Tools scripts can call").unwrap();
@@ -454,7 +473,7 @@ mod tests {
         let tools = [tool("hidden_one", "Deferred", None)];
         let refs: Vec<&ExtensionTool> = tools.iter().collect();
         let deferred: HashSet<String> = ["hidden_one".to_string()].into_iter().collect();
-        let text = create_section(&refs, &deferred, 10_000).unwrap();
+        let text = create_section(&refs, &deferred, 10_000, &[]).unwrap();
         assert!(!text.contains("### `hidden_one`"), "{text}");
         assert!(
             text.contains("Tools scripts can call: hidden_one"),
@@ -462,10 +481,36 @@ mod tests {
         );
     }
 
+    /// 对脚本开放的 MCP 服务器带摘要列在段尾（无摘要只留名字）。
+    #[test]
+    fn section_lists_codemode_mcp_servers() {
+        let servers = vec![
+            (
+                "docs-server".to_string(),
+                "Documentation lookup".to_string(),
+            ),
+            ("bare-server".to_string(), String::new()),
+        ];
+        let text = create_section(&[], &HashSet::new(), 0, &servers).unwrap();
+        assert!(
+            text.contains("scripts can call through the `mcp` tool"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- docs-server: Documentation lookup"),
+            "{text}"
+        );
+        assert!(text.contains("- bare-server"), "{text}");
+        assert!(!text.contains("- bare-server:"), "{text}");
+
+        // 只有 MCP 服务器、没有可调工具时也要出段
+        assert!(create_section(&[], &HashSet::new(), 0, &[]).is_none());
+    }
+
     /// 没有任何可调工具时不输出空段。
     #[test]
     fn empty_catalog_has_no_section() {
-        assert!(create_section(&[], &HashSet::new(), 0).is_none());
+        assert!(create_section(&[], &HashSet::new(), 0, &[]).is_none());
     }
 
     /// 描述带 `models.*` 的签名清单与文档路径；类型定义已搬进文档，不得再回描述里。
@@ -527,6 +572,7 @@ mod tests {
             &HashSet::new(),
             Mode::On,
             0,
+            &[],
         );
         assert!(
             loadout.descriptions["read"].contains("codemode tool declaration:"),
@@ -556,6 +602,7 @@ mod tests {
             &HashSet::new(),
             Mode::Only,
             0,
+            &[],
         );
         assert_eq!(loadout.hidden_declarations, vec!["read".to_string()]);
         assert!(
@@ -578,6 +625,7 @@ mod tests {
             &HashSet::new(),
             Mode::On,
             0,
+            &[],
         );
         assert!(loadout.sections.is_empty(), "{:?}", loadout.sections);
         assert!(!loadout.descriptions["codemode"].contains("Tools scripts can call"));

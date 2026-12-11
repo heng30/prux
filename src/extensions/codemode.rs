@@ -30,7 +30,7 @@ use crate::{
         session_manager::Session,
         tools::{ToolError, ToolResult, ToolResultAttachment},
     },
-    extensions::{tool_search, util::session_id_of},
+    extensions::{mcp, tool_search, util::session_id_of},
     modes::tui::handlers::register_host_command,
     utils::{output_files, truncate},
 };
@@ -200,6 +200,7 @@ impl Extension for Codemode {
             &deferred,
             cfg.mode(),
             cfg.inline_budget(),
+            &mcp::codemode_servers(),
         );
 
         ToolLoadoutChanges {

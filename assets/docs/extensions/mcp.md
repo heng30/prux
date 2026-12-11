@@ -162,21 +162,25 @@ mcp action=describe server=github name=create_issue
 mcp action=call server=github name=create_issue arguments={"title":"..."}
 ```
 
-### 系统提示里的 `mcp_servers` 段
+### 系统提示里的服务器清单
 
-exposure 为 `codemode` / `codemode-deferred` / `deferred` 的服务器，它们的工具**不会**直接向模型声明，
-因此在系统提示末尾追加一段：
+工具**不会**直接向模型声明的服务器分两处出现，取决于它怎么被调用：
+
+- exposure 为 `codemode` / `codemode-deferred` 的服务器列在 `<codemode>` 段里（由 `codemode` 扩展渲染），
+  一台一行 `- <服务器名>: <摘要>`，脚本经 `mcp` 工具的 `search` / `describe` / `call` 调它们的工具；
+- exposure 为 `deferred` 的服务器列在 `<mcp_servers>` 段：
 
 ```
 <mcp_servers>
-MCP servers whose tools are not declared to you. Call the tools of `codemode` servers from codemode scripts. Load the tools of `tool_search` servers with `tool_search`.
-- docs-server (codemode): Documentation lookup
+MCP servers whose tools are not declared to you. Load the tools of `tool_search` servers with `tool_search`.
+- search-server (tool_search): Search lookup
 </mcp_servers>
 ```
 
-每台一行 `- <服务器名> (<获取方式>)`，写了 `description` 的附一句摘要（只取第一行，按剩余预算截断）；
-按服务器名排序，整段超过 4096 字符时从末尾省略并补一行计数。默认的 `direct` exposure 工具本就随 `mcp`
-工具声明可见，不在这段里；MCP 扩展被禁用、或没有任何这类服务器时，整段不出现。
+两处都是每台一行，写了 `description`（或握手时的 `instructions`）的附一句摘要（只取第一行，按剩余预算
+截断）；`<mcp_servers>` 按服务器名排序、整段超过 4096 字符时从末尾省略并补一行计数。默认的 `direct`
+exposure 工具本就随 `mcp` 工具声明可见，两处都不列；MCP 扩展被禁用、或没有对应 exposure 的服务器时，
+对应的段不出现。
 
 ## 配置例子
 

@@ -40,6 +40,25 @@ fn endpoint(model: &ModelConfig) -> String {
     )
 }
 
+/// 429 的计划额度分类：Google 用同一个状态码下发「模型不在计划内」与「额度用尽」，
+/// 文案相同、处置完全不同，所以在这里分开说清楚。
+///
+/// 命中时返回一句前缀（拼在原响应体前面），未命中返回 `None`（保持原样交给上层）。
+fn plan_limit_hint(status: reqwest::StatusCode, body: &str) -> Option<&'static str> {
+    if status != reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return None;
+    }
+
+    let lower = body.to_ascii_lowercase();
+    if lower.contains("not-on-plan") || lower.contains("not_on_plan") {
+        Some("this model is not included in the Google AI Ultra plan")
+    } else if lower.contains("allowance") {
+        Some("the Google AI Ultra plan allowance is used up")
+    } else {
+        None
+    }
+}
+
 /// 把 thinking 级别解析成 Interactions 的 `thinking_level`（小写枚举值）；无法映射时返回 `None`。
 ///
 /// 与 generative-ai 协议不同，这里**必须**是小写；目录把某级别映射成 null 时按不支持处理。
@@ -841,10 +860,11 @@ pub(crate) async fn stream(
     let status = response.status();
     if !status.is_success() {
         let text = response.text().await.unwrap_or_default();
-        return Err(Error::ProviderStatus {
-            status,
-            body: truncate_for_error(&text),
-        });
+        let body = match plan_limit_hint(status, &text) {
+            Some(hint) => format!("{hint}: {}", truncate_for_error(&text)),
+            None => truncate_for_error(&text),
+        };
+        return Err(Error::ProviderStatus { status, body });
     }
 
     let mut stream = response.bytes_stream();
@@ -931,4 +951,35 @@ pub(crate) async fn stream(
         converter.response_id,
         model,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 429 的两种计划额度文案分开归类；其它状态码与普通响应体原样不动。
+    #[test]
+    fn plan_limit_hint_classifies_plan_errors() {
+        let status = reqwest::StatusCode::TOO_MANY_REQUESTS;
+        assert_eq!(
+            plan_limit_hint(
+                status,
+                r#"{"error":{"details":[{"reason":"not-on-plan"}]}}"#
+            ),
+            Some("this model is not included in the Google AI Ultra plan")
+        );
+        assert_eq!(
+            plan_limit_hint(
+                status,
+                r#"{"error":{"message":"plan allowance exhausted"}}"#
+            ),
+            Some("the Google AI Ultra plan allowance is used up")
+        );
+        assert_eq!(plan_limit_hint(status, "rate limited"), None);
+        assert_eq!(
+            plan_limit_hint(reqwest::StatusCode::BAD_REQUEST, "allowance"),
+            None,
+            "只有 429 才做这层分类"
+        );
+    }
 }

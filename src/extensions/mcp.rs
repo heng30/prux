@@ -459,37 +459,70 @@ fn enabled_servers() -> Option<Vec<(String, ServerEntry)>> {
     }
 }
 
-/// 系统提示 `mcp_servers` 段：列出工具**不直接声明**的已启用服务器。
+/// 系统提示 `mcp_servers` 段：列出工具靠 `tool_search` 加载的已启用服务器。
 ///
-/// 这些服务器的工具模型看不到声明（`codemode` 与 `deferred` exposure），
-/// 因此靠这段告诉模型“有这么几台服务器、它们的工具怎么拿到”（脚本里 `searchTools()` /
-/// `describeNamespace()`，或 `tool_search` 加载）。全部服务器都是直接声明（默认的
-/// `direct`）或 MCP 扩展未启用时返回 `None`——那段就没必要占提示词。
+/// 这些服务器的工具模型看不到声明（`deferred` exposure），靠这段告诉模型“有这么几台
+/// 服务器、用 `tool_search` 才能拿到它们的工具”。全部服务器都是直接声明（默认的
+/// `direct`）、或都是 `codemode` 系（它们列在 `codemode` 段里，见 [`codemode_servers`]）、
+/// 或 MCP 扩展未启用时返回 `None`——那段就没必要占提示词。
 ///
-/// 每台服务器一行 `- <名字> (<获取方式>)`，写了 `description` 的再附一句摘要；
+/// 每台服务器一行 `- <名字> (tool_search)`，写了 `description` 的再附一句摘要；
 /// 按名字排序，总长超过 [`MAX_SERVERS_SECTION_CHARS`] 时从末尾截断并补计数行。
 pub fn servers_section() -> Option<String> {
     if !extensions::is_extension_enabled(EXT) {
         return None;
     }
 
-    let servers: Vec<(String, ServerEntry)> = enabled_servers()?
+    render_servers_section(&enabled_servers_with_descriptions()?)
+}
+
+/// `codemode` 段里列的 MCP 服务器：已启用、且工具只对脚本暴露的那些，`(名字, 摘要)` 按名字排序。
+///
+/// 这些服务器的工具脚本经聚合的 `mcp` 工具调用，因此归在 `codemode` 段里、不再进 `mcp_servers`。
+/// 摘要为空串表示既没配 `description`、也没拿到握手时的 `instructions`。
+pub fn codemode_servers() -> Vec<(String, String)> {
+    if !extensions::is_extension_enabled(EXT) {
+        return Vec::new();
+    }
+
+    let mut listed: Vec<(String, String)> = enabled_servers_with_descriptions()
+        .unwrap_or_default()
         .into_iter()
-        .map(|(name, mut server)| {
-            // 配置里没写 description 时回退服务器自己在握手时给的 instructions，
-            // 否则模型只知道名字、不知道这台服务器是干什么的。
-            if server
+        .filter(|(_, server)| server.uses_codemode_exposure())
+        .map(|(name, server)| {
+            let summary = server
                 .description
                 .as_deref()
-                .is_none_or(|d| d.trim().is_empty())
-                && let Some(instructions) = cached_server_instructions(&name)
-            {
-                server.description = Some(instructions);
-            }
-            (name, server)
+                .map(first_line)
+                .filter(|s| !s.is_empty())
+                .map(|s| truncate_chars_within(&s, SERVER_DESCRIPTION_CHARS, DEF_ELLIPSIS))
+                .unwrap_or_default();
+            (name, summary)
         })
         .collect();
-    render_servers_section(&servers)
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    listed
+}
+
+/// 已启用服务器，且补好说明：配置里没写 `description` 时回退服务器握手时给的 `instructions`，
+/// 否则模型只知道名字、不知道这台服务器是干什么的。
+fn enabled_servers_with_descriptions() -> Option<Vec<(String, ServerEntry)>> {
+    Some(
+        enabled_servers()?
+            .into_iter()
+            .map(|(name, mut server)| {
+                if server
+                    .description
+                    .as_deref()
+                    .is_none_or(|d| d.trim().is_empty())
+                    && let Some(instructions) = cached_server_instructions(&name)
+                {
+                    server.description = Some(instructions);
+                }
+                (name, server)
+            })
+            .collect(),
+    )
 }
 
 /// 已连接服务器的 `initialize.instructions`；管理器还没建或服务器未连接时返回 `None`。
@@ -502,11 +535,12 @@ fn cached_server_instructions(server_name: &str) -> Option<String> {
 
 /// 由一份服务器列表渲染 `mcp_servers` 段（[`servers_section`] 的纯函数部分）。
 ///
-/// 只保留工具不直接声明的服务器（[`has_indirect_tools`]），按名字排序；一台都没有时返回 `None`。
+/// 只保留工具用 `tool_search` 加载的服务器（[`has_tool_search_tools`]），按名字排序；
+/// 一台都没有时返回 `None`。`codemode` 系的服务器列在 `codemode` 段里（见 [`codemode_servers`]）。
 fn render_servers_section(servers: &[(String, ServerEntry)]) -> Option<String> {
     let mut listed: Vec<(String, ServerEntry)> = servers
         .iter()
-        .filter(|(_, server)| has_indirect_tools(server))
+        .filter(|(_, server)| has_tool_search_tools(server))
         .cloned()
         .collect();
     if listed.is_empty() {
@@ -514,25 +548,10 @@ fn render_servers_section(servers: &[(String, ServerEntry)]) -> Option<String> {
     }
     listed.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let reaches: Vec<&str> = listed
-        .iter()
-        .map(|(_, server)| {
-            if server.uses_codemode_exposure() {
-                "codemode"
-            } else {
-                "tool_search"
-            }
-        })
-        .collect();
-    let mut intro = "MCP servers whose tools are not declared to you.".to_string();
-    if reaches.contains(&"codemode") {
-        intro.push_str(" Call the tools of `codemode` servers from codemode scripts.");
-    }
-    if reaches.contains(&"tool_search") {
-        intro.push_str(" Load the tools of `tool_search` servers with `tool_search`.");
-    }
+    let intro = "MCP servers whose tools are not declared to you. Load the tools of `tool_search` servers with `tool_search`."
+        .to_string();
 
-    let head = |index: usize| format!("- {} ({})", listed[index].0, reaches[index]);
+    let head = |index: usize| format!("- {} (tool_search)", listed[index].0);
 
     // 先按「不含摘要」的宽度定下能列几台（摘要只从天剩下的预算里分）
     let size = |kept: usize| {
@@ -582,17 +601,17 @@ fn render_servers_section(servers: &[(String, ServerEntry)]) -> Option<String> {
     ))
 }
 
-/// 该服务器的工具是否不直接声明（`codemode` 或 `deferred` exposure）。
-fn has_indirect_tools(server: &ServerEntry) -> bool {
-    let indirect = |exposure: McpExposure| {
-        matches!(
-            exposure,
-            McpExposure::Codemode | McpExposure::CodemodeDeferred | McpExposure::Deferred
-        )
-    };
+/// 该服务器是否有工具靠 `tool_search` 加载（`deferred` 暴露）**且**没有 `codemode` 系暴露。
+///
+/// `codemode` 系优先：同一台服务器两种暴露都有时，整个条目归 `codemode` 段。
+fn has_tool_search_tools(server: &ServerEntry) -> bool {
+    if server.uses_codemode_exposure() {
+        return false;
+    }
 
-    indirect(server.exposure.unwrap_or_default())
-        || server.tool_exposure.values().any(|e| indirect(*e))
+    let deferred = |exposure: McpExposure| exposure == McpExposure::Deferred;
+    deferred(server.exposure.unwrap_or_default())
+        || server.tool_exposure.values().any(|e| deferred(*e))
 }
 
 /// 被省略的服务器计数行；没省略时返回空。
@@ -1888,7 +1907,7 @@ mod tests {
         )];
         assert_eq!(render_servers_section(&direct), None);
 
-        // codemode + deferred：两种获取方式都要在引导句里点名
+        // deferred 进 `mcp_servers`；codemode 系进 `codemode` 段，不在这里
         let servers = vec![
             named("direct-one", entry(None, None)),
             named(
@@ -1917,29 +1936,19 @@ mod tests {
         assert!(section.ends_with("</mcp_servers>"), "{section}");
         assert!(
             section.contains(
-                "MCP servers whose tools are not declared to you. Call the tools of `codemode` servers from codemode scripts. Load the tools of `tool_search` servers with `tool_search`."
+                "MCP servers whose tools are not declared to you. Load the tools of `tool_search` servers with `tool_search`."
             ),
             "{section}"
         );
         assert!(section.contains("- alpha (tool_search)"), "{section}");
-        // 服务器级 exposure 是默认的 direct，但 `toolExposure` 里有 codemode → 按 pi 的口径算 codemode
-        assert!(section.contains("- mixed (codemode)"), "{section}");
+        // codemode 系（含 `toolExposure` 里只有 codemode 的 mixed）不进这段
         assert!(
-            section.contains("- zeta (codemode): Zeta tools"),
-            "{section}"
+            !section.contains("zeta") && !section.contains("mixed"),
+            "codemode 系服务器归 codemode 段: {section}"
         );
         assert!(
-            !section.contains("second line") && !section.contains("direct-one"),
-            "只取说明第一行、且不列 direct 服务器: {section}"
-        );
-        assert!(
-            !section.contains("hidden-one"),
-            "hidden 服务器不列: {section}"
-        );
-        assert!(
-            section.find("- alpha").unwrap() < section.find("- mixed").unwrap()
-                && section.find("- mixed").unwrap() < section.find("- zeta").unwrap(),
-            "按名字排序: {section}"
+            !section.contains("direct-one") && !section.contains("hidden-one"),
+            "direct / hidden 服务器不列: {section}"
         );
 
         // 省略行：只有在预算放不下时才补
@@ -1951,7 +1960,7 @@ mod tests {
         let long = "x".repeat(600);
         let section = render_servers_section(&[named(
             "wide",
-            entry(Some(McpExposure::Codemode), Some(&long)),
+            entry(Some(McpExposure::Deferred), Some(&long)),
         )])
         .unwrap();
         assert_eq!(

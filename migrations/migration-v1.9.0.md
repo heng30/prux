@@ -10,9 +10,10 @@
 > 已收口；`assets/changelog/v1.9.0.md` 随本轮修复新建）。
 >
 > **本轮进度**：1.1 / 1.2 / 1.3 / 1.4 / 1.6 / 1.8 / 1.9 / 1.10 / 1.11 已确认满足；
-> 2.1（`api()` 全局 + `codemode` 系统提示段 + 描述瘦身）、2.2（`rank`/`label`）、2.3（Google AI Ultra）、
-> 2.4（命名空间成员写法）、3.1（`inlineBudget` 默认 0）已落码。
+> 2.1（`api()` 全局 + `codemode` 系统提示段 + 描述瘦身 + `mcp_servers` 合并）、2.2（`rank`/`label`）、
+> 2.3（Google AI Ultra + 429 计划额度分类）、2.4（命名空间成员写法）、3.1（`inlineBudget` 默认 0）已落码。
 > 1.5 判定为结构性不适用（见下），1.7 / 3.2 / 3.3 结构性不适用，2.5 无消费者（不做）。
+> 无剩余待办。
 >
 > **收录规则**：只收录 ① prux 已实现功能的 bug 修复/行为变更 ② 1.8.0→1.9.0 区间内 pi 新增的能力。
 > prux 没有、且在 1.8.0 之前就已存在的 pi 能力（Bedrock、Codex WebSocket、llama.cpp provider、
@@ -180,25 +181,19 @@ pi 的三处联动改动，缺一不可：
    `codemode.inlineBudget` 默认值从 3000 改成 **0**（声明不再内联进描述，改由 `api()` 现查）；
    `"mode": "only"` 藏起来的工具仍然列在段里，带声明与 guidelines。
 
-prux 现状（这是本轮最大的一块）：
+**三条都已落码**：
 
-- 工具声明**全部内联进 codemode 工具描述**（`extensions/codemode/description.rs:241`
-  `create_description`），预算 `DEFAULT_INLINE_BUDGET = 3_000`（`description.rs:17`），
-  面板档位 `none/small/normal/large/huge`（`config.rs:44`）。
-- 延迟 MCP 服务器列在系统提示的 `mcp_servers` 段（`core/system_prompt.rs:330`），
-  与 codemode 描述里的命名空间计数是两份信息。
-
-移植代价与决策点：这条改动会同时动 `description.rs`（拆出段）、`glue.js`（新全局 —— 已做）、
-`declarations.rs`（签名/index 渲染）、`core/system_prompt.rs`（新段）、`codemode/config.rs`
-（默认值与档位表）。**不建议一次照搬**，最小可用切法：
-
-1. 先加 `api()`（已做）；`codemode` 段、`inlineBudget` 默认值与 `mcp_servers` 合并未做；
-2. 段上线后再把 `inlineBudget` 默认改 0（即 3.1），并把 `mcp_servers` 里 codemode 相关行并进新段。
-
-**第 1 步已落码**：`Host::api` / `api_overview` / `api_namespace_view` / `api_find_tool` /
-`api_search` 在 `extensions/codemode.rs`，以 `ScriptGlobal { name: "api", spread: true }` 注册；
-`description.rs` 的 INTRO 换了一行提到 `await api(...)`（描述主体仍是内联声明，未瘦身）。
-用例 `script_api_answers_namespaces_tools_and_searches`。
+1. `api()`：`Host::api` / `api_overview` / `api_namespace_view` / `api_find_tool` / `api_search`
+   在 `extensions/codemode.rs`，以 `ScriptGlobal { name: "api", spread: true }` 注册。
+   用例 `script_api_answers_namespaces_tools_and_searches`。
+2. 描述瘦身：`description.rs::create_description` 现在只有 INTRO + `models.*` 签名，**一个工具声明
+   都不内联**，每个会话都一样。用例 `description_is_static` / `fixed_overhead_stays_small`。
+3. 段：`description.rs::create_section` 生成 `<codemode>` 段——无命名空间的工具拼一行名字、
+   命名空间一行一个（含只装 deferred 工具的命名空间）、末尾列 `codemode` exposure 的 MCP 服务器
+   （`- <名字>: <摘要>`，来源 `extensions::mcp::codemode_servers()`）。同时 `extensions/mcp.rs`
+   的 `mcp_servers` 段只剩 `tool_search`/`deferred` 服务器（`has_tool_search_tools`），
+   `codemode` 系不再两处重复。`DEFAULT_INLINE_BUDGET` 改为 **0**（即 3.1），
+   面板档位 `none/small/normal/large/huge` 不变。
 
 同时做了 1.11（遮蔽全局的报错）：`glue.js` 的 `guard` 支持 `hint` 为函数，报告里指向
 `await api("X")` 而不是只给 `searchTools`。
@@ -268,9 +263,12 @@ prux 现状：`google` provider 只有 API key 一条路（`core/provider/google
   `Saved OAuth account for <provider>`，`google-ai-ultra` 覆盖为 `Google AI Ultra plan connected`
   （TUI / CLI / GUI 三处登录成功文案共用）。
 
-未做：DSD（`d` 之外的 WebCrypto `ext` / `key_ops` 无关，因为 prux 自己序列化 JWK）；
-后半段 429 的 `not-on-plan` / `allowance` 分类（prux 统一走 `Error::ProviderStatus`，
-文案是 Google 原文，不影响重试决策）。
+429 分类也已落码：`interactions.rs::plan_limit_hint` 把 `not-on-plan`（模型不在套餐内）与
+`allowance`（套餐额度用尽）从通用 429 里分出来，在 `Error::ProviderStatus` 的 body 前面加一句
+结论——两者处置完全不同（换模型 / 等额度），原文里一个字也看不出来。用例
+`plan_limit_hint_classifies_plan_errors`。
+
+未做（有意）：DSD（`d` 之外的 WebCrypto `ext` / `key_ops` 无关，因为 prux 自己序列化 JWK）。
 
 #### 2.4 🆕 codemode 脚本可以用成员形式写命名空间工具
 
