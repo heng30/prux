@@ -40,6 +40,8 @@ pub struct AvailableModel {
     pub id: String,
     /// 展示名，仅用于非 glob pattern 的包含匹配。
     pub name: String,
+    /// 同族排序权重（目录 `rank`，缺省 0）：模糊多命中时低 rank 优先。
+    pub rank: i64,
 }
 
 impl AvailableModel {
@@ -304,7 +306,8 @@ fn exact_canonical_or_id<'a>(pattern: &str, available: &'a [AvailableModel]) -> 
     None
 }
 
-/// 包含匹配：id 或 name 含 pattern（nocase）。命中多个时偏好非日期版本，其余按 id 降序取首个。
+/// 包含匹配：id 或 name 含 pattern（nocase）。命中多个时先按 `rank` 升序，
+/// 再偏好非日期版本，其余按 id 降序取首个。
 fn fuzzy_single_match(pattern: &str, available: &[AvailableModel]) -> Option<String> {
     let lower = pattern.to_lowercase();
     let mut matches: Vec<&AvailableModel> = available
@@ -318,7 +321,10 @@ fn fuzzy_single_match(pattern: &str, available: &[AvailableModel]) -> Option<Str
     matches.sort_by(|a, b| {
         let a_alias = !is_dated_id(&a.id);
         let b_alias = !is_dated_id(&b.id);
-        b_alias.cmp(&a_alias).then_with(|| b.id.cmp(&a.id))
+        a.rank
+            .cmp(&b.rank)
+            .then_with(|| b_alias.cmp(&a_alias))
+            .then_with(|| b.id.cmp(&a.id))
     });
     Some(matches[0].canonical())
 }
@@ -456,6 +462,7 @@ mod tests {
             provider: provider.to_string(),
             id: id.to_string(),
             name: id.to_string(),
+            rank: 0,
         }
     }
 

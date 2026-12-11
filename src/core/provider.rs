@@ -26,6 +26,7 @@ pub mod classifier;
 pub mod completions;
 pub mod google;
 pub mod images;
+pub mod interactions;
 pub mod responses;
 
 pub(crate) mod azure;
@@ -1633,6 +1634,7 @@ fn is_chat_protocol_api(api: &str) -> bool {
             | "azure-openai-responses"
             | "anthropic-messages"
             | "google-generative-ai"
+            | "google-interactions"
     )
 }
 
@@ -1747,6 +1749,20 @@ pub async fn stream_chat(
                             max_tokens,
                             raw,
                             on_payload,
+                        )
+                        .await
+                    }
+                    "google-interactions" => {
+                        interactions::stream(
+                            model,
+                            messages,
+                            system_prompt,
+                            tools,
+                            reasoning_effort,
+                            max_tokens,
+                            raw,
+                            on_payload,
+                            tool_choice,
                         )
                         .await
                     }

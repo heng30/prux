@@ -43,6 +43,10 @@ pub struct SystemPromptOptions {
     pub skills: Vec<Skill>,
     /// 自定义系统提示词；为 `Some` 时整体替换默认提示词
     pub custom_prompt: Option<String>,
+    /// 扩展贡献的额外段落：`(标签名, 正文)`，渲染为 `<标签名>\n正文\n</标签名>`。
+    ///
+    /// 默认/自定义提示词都追加（与 `mcp_servers` 段同位置逻辑）；空正文的段直接跳过。
+    pub sections: Vec<(String, String)>,
 }
 
 /// 组装完整系统提示：有 `custom_prompt` 时整体替换默认提示词，否则用默认模板，
@@ -208,6 +212,7 @@ fn build_custom_system_prompt(
     }
 
     prompt.push_str(&format!("\nCurrent working directory: {}\n", prompt_cwd));
+    prompt.push_str(&extension_sections(options));
     prompt.push_str(&mcp_servers_section());
     prompt
 }
@@ -321,9 +326,20 @@ Guidelines:
     }
 
     prompt.push_str(&format!("\nCurrent working directory: {}", prompt_cwd));
+    prompt.push_str(&extension_sections(options));
     prompt.push_str(&mcp_servers_section());
 
     prompt
+}
+
+/// 扩展贡献的提示段（前面带两个换行）；没有段时返回空串。
+fn extension_sections(options: &SystemPromptOptions) -> String {
+    options
+        .sections
+        .iter()
+        .filter(|(name, body)| !name.trim().is_empty() && !body.trim().is_empty())
+        .map(|(name, body)| format!("\n\n<{name}>\n{body}\n</{name}>"))
+        .collect()
 }
 
 /// `mcp_servers` 段（前面带两个换行）；没东西可列时返回空串。
@@ -397,6 +413,7 @@ mod tests {
             context_files: Vec::new(),
             skills: Vec::new(),
             custom_prompt: None,
+            sections: Vec::new(),
         }
     }
 

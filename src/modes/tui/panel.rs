@@ -245,6 +245,8 @@ impl Panel {
             return Vec::new();
         };
         let f = layer.filter.value.trim().to_lowercase();
+        // 模型面板把目录 `label` / 展示名写在 desc / name：搜索与显示同口径（其他面板只搜 label/value）
+        let search_notes = matches!(layer.kind, PanelKind::Model | PanelKind::ScopedModels);
         layer
             .items
             .iter()
@@ -252,6 +254,9 @@ impl Panel {
                 f.is_empty()
                     || it.label.to_lowercase().contains(&f)
                     || it.value.to_lowercase().contains(&f)
+                    || (search_notes
+                        && (it.desc.to_lowercase().contains(&f)
+                            || it.name.to_lowercase().contains(&f)))
             })
             .collect()
     }

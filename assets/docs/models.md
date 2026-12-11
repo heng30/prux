@@ -65,6 +65,7 @@
 | `openai-responses` | OpenAI Responses |
 | `anthropic-messages` | Anthropic Messages |
 | `google-generative-ai` | Google Generative AI |
+| `google-interactions` | Google Interactions（Google AI Ultra 计划，走 OAuth 登录） |
 | `openrouter-chat-images` | OpenRouter 的 chat completions 图片生成（一次性非流式，见下方「图片生成」） |
 | `openrouter-images` | OpenRouter 的 `POST <baseUrl>/images` 图片生成（只在该端点提供的模型，一次性非流式） |
 | `typesafe-system-one` | TypeSafe System One 分类器（一次性非流式，见下方「分类器」） |

@@ -234,6 +234,7 @@ fn prompt_options(cwd: &str) -> SystemPromptOptions {
         context_files: vec![("/x/AGENTS.md".into(), "project rules".into())],
         skills: vec![skill("skill-a", "skill A", PathBuf::from("/s/SKILL.md"))],
         custom_prompt: None,
+        sections: Vec::new(),
     }
 }
 

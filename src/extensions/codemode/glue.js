@@ -260,8 +260,10 @@
     return name.toLowerCase().replace(/[^a-z0-9]/g, "");
   }
 
-  function guard(target, label, names, hint) {
-    return new Proxy(target, {
+  // `resolve` 在成员不存在时给一次机会（命名空间下钻）；`called` 让命名空间被当函数调时
+  // 说出正确写法（目标本身是个空函数，所以可调）。
+  function guard(target, label, names, hint, resolve, called) {
+    const handler = {
       get(object, property, receiver) {
         if (
           typeof property !== "string" ||
@@ -272,6 +274,8 @@
         ) {
           return Reflect.get(object, property, receiver);
         }
+        const nested = resolve ? resolve(property) : undefined;
+        if (nested !== undefined) return nested;
         const wanted = comparable(property);
         const exact = names.filter((name) => comparable(name) === wanted);
         const close =
@@ -295,19 +299,75 @@
         } else if (names.length <= 20) {
           message += " Available: " + names.join(", ") + ".";
         }
-        if (hint) message += " " + hint;
+        if (hint) message += " " + (typeof hint === "function" ? hint(property) : hint);
         message +=
           ' Check for a member with "' + property + '" in ' + label + ".";
         throw new TypeErrorCtor(message);
       },
-    });
+    };
+    if (called) {
+      handler.apply = () => called();
+    }
+    return new Proxy(target, handler);
+  }
+
+  const toolNames = allTools.map((tool) => tool.name);
+  const toolsHint = (prefix) => (property) =>
+    'await api("' +
+    prefix +
+    property +
+    '") shows the APIs it may mean; ALL_TOOLS lists every tool.';
+
+  // 模型常把命名空间当成员写：`tools.a__b.c()` / `tools.a.b.c()` 都等价于 `tools.a__b__c()`。
+  // 命名空间是一个冻结的空函数（成员挂在它上面），不列进 ALL_TOOLS；
+  // 把它当函数调时告知正确写法。
+  const toolNamespaces = new Map();
+  function namespaceOf(prefix) {
+    if (toolNamespaces.has(prefix)) return toolNamespaces.get(prefix);
+    const members = () => {};
+    const keys = [];
+    for (const name of toolNames) {
+      if (!name.startsWith(prefix + "__")) continue;
+      const key = name.slice(prefix.length + 2);
+      keys.push(key);
+      Object.defineProperty(members, key, {
+        value: tools[name],
+        enumerable: true,
+      });
+    }
+    const label = "tools." + prefix;
+    const value =
+      keys.length === 0
+        ? undefined
+        : guard(
+            Object.freeze(members),
+            label,
+            keys,
+            toolsHint(prefix + "__"),
+            (property) => namespaceOf(prefix + "__" + property),
+            () => {
+              throw new TypeErrorCtor(
+                label +
+                  " is a namespace, not a tool: call one of its tools, " +
+                  label +
+                  "." +
+                  keys[0] +
+                  '(args). await api("' +
+                  prefix +
+                  '") shows them.',
+              );
+            },
+          );
+    toolNamespaces.set(prefix, value);
+    return value;
   }
 
   const toolsProxy = guard(
     tools,
     "tools",
-    allTools.map((tool) => tool.name),
-    "ALL_TOOLS lists every tool; searchTools(query) finds tools by topic.",
+    toolNames,
+    toolsHint(""),
+    namespaceOf,
   );
 
   const namespaces = new Map();

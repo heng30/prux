@@ -308,6 +308,8 @@ pub struct ToolLoadoutChanges {
     pub descriptions: HashMap<String, String>,
     /// 本次请求中不声明 schema 的工具（仍激活、仍可被脚本/嵌套调用）。
     pub hidden_declarations: Vec<String>,
+    /// 本次请求追加进系统提示的段：`(标签名, 正文)`，渲染为 `<标签名>\n正文\n</标签名>`。
+    pub sections: Vec<(String, String)>,
 }
 
 /// 未接线嵌套调用时的占位实现：返回错误而不是静默失败。

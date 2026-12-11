@@ -245,7 +245,8 @@ impl App {
         let mut items: Vec<PanelItem> = Vec::new();
         let scoped: Vec<String> = self.model_cycle.iter().map(|s| s.canonical()).collect();
         for provider in providers {
-            for (id, name) in model_resolver::list_models(provider) {
+            for model in model_resolver::listed_models(provider) {
+                let id = model.id.clone();
                 if !scope_all && !scoped.is_empty() && !scoped.contains(&format!("{provider}/{id}"))
                 {
                     continue;
@@ -254,13 +255,19 @@ impl App {
                 // input 支持类型按 provider+model 单独查询；
                 // desc 展示为 `[provider] · text,image`，右侧附模型支持的 input 类型，便于选模型
                 let capability = model_input_suffix(provider, &id);
+                // 目录 `label`（如 `preset` / `hf cache`）跟在 provider 后：只作来源提示
+                let label = model
+                    .label
+                    .filter(|label| !label.is_empty())
+                    .map(|label| format!(" · {label}"))
+                    .unwrap_or_default();
 
                 items.push(PanelItem {
                     label: id.clone(),
                     // provider 和 model 一起编码进 value（confirm 时拆分）
                     value: format!("{}\0{}", provider, id),
-                    desc: format!("[{}]{}", provider, capability),
-                    name,
+                    desc: format!("[{}]{}{}", provider, label, capability),
+                    name: model.name,
                     ..Default::default()
                 });
             }
@@ -293,7 +300,12 @@ impl App {
             } else {
                 let available: Vec<model_scope::AvailableModel> = scoped_catalog()
                     .into_iter()
-                    .map(|(provider, id, name)| model_scope::AvailableModel { provider, id, name })
+                    .map(|(provider, model)| model_scope::AvailableModel {
+                        provider,
+                        id: model.id,
+                        name: model.name,
+                        rank: model.rank,
+                    })
                     .collect();
                 let resolved = model_scope::resolve_model_scope(&patterns, &available);
                 let mut ids: Vec<String> = resolved.scoped.iter().map(|s| s.canonical()).collect();
@@ -328,19 +340,24 @@ impl App {
     fn build_scoped_panel_items(&self) -> Vec<PanelItem> {
         let all = scoped_catalog();
         let enabled: Vec<String> = match &self.model_scope_enabled {
-            None => all.iter().map(|(p, i, _)| format!("{p}/{i}")).collect(),
+            None => all.iter().map(|(p, m)| format!("{p}/{}", m.id)).collect(),
             Some(ids) => ids.clone(),
         };
 
         let mut items: Vec<PanelItem> = Vec::new();
         for key in &enabled {
-            if let Some((p, i, name)) = all.iter().find(|(p, i, _)| format!("{p}/{i}") == *key) {
+            if let Some((p, model)) = all.iter().find(|(p, m)| format!("{p}/{}", m.id) == *key) {
                 items.push(PanelItem {
-                    label: format!("[x] {i}"),
+                    label: format!("[x] {}", model.id),
                     value: scoped_value(key),
-                    // desc 展示为 `[provider] · text,image`，与 /model 面板一致
-                    desc: format!("[{}]{}", p, model_input_suffix(p, i)),
-                    name: name.clone(),
+                    // desc 展示为 `[provider] · label · text,image`，与 /model 面板一致
+                    desc: format!(
+                        "[{}]{}{}",
+                        p,
+                        model_label_suffix(model.label.as_deref()),
+                        model_input_suffix(p, &model.id)
+                    ),
+                    name: model.name.clone(),
                     ..Default::default()
                 });
             } else if key.starts_with('\0') {
@@ -355,14 +372,19 @@ impl App {
             }
         }
 
-        for (p, i, name) in &all {
-            let canonical = format!("{p}/{i}");
+        for (p, model) in &all {
+            let canonical = format!("{p}/{}", model.id);
             if !enabled.contains(&canonical) {
                 items.push(PanelItem {
-                    label: format!("[ ] {i}"),
+                    label: format!("[ ] {}", model.id),
                     value: scoped_value(&canonical),
-                    desc: format!("[{}]{}", p, model_input_suffix(p, i)),
-                    name: name.clone(),
+                    desc: format!(
+                        "[{}]{}{}",
+                        p,
+                        model_label_suffix(model.label.as_deref()),
+                        model_input_suffix(p, &model.id)
+                    ),
+                    name: model.name.clone(),
                     ..Default::default()
                 });
             }
@@ -551,8 +573,8 @@ impl App {
         let all = scoped_catalog();
         let provider_ids: Vec<String> = all
             .iter()
-            .filter(|(p, _, _)| p == &provider)
-            .map(|(p, i, _)| format!("{p}/{i}"))
+            .filter(|(p, _)| p == &provider)
+            .map(|(p, m)| format!("{p}/{}", m.id))
             .collect();
         if provider_ids.is_empty() {
             return;
@@ -677,23 +699,31 @@ fn model_input_suffix(provider: &str, id: &str) -> String {
     }
 }
 
-/// 可用模型目录（已配置 provider，元组 provider/id/name）
-fn scoped_catalog() -> Vec<(String, String, String)> {
+/// 可用模型目录（已配置 provider，按目录 `rank` 升序）。
+fn scoped_catalog() -> Vec<(String, model_resolver::ListedModel)> {
     auth::list_configured_providers()
         .iter()
         .flat_map(|p| {
-            model_resolver::list_models(p)
+            model_resolver::listed_models(p)
                 .into_iter()
-                .map(|(id, name)| (p.clone(), id, name))
+                .map(|model| (p.clone(), model))
         })
         .collect()
+}
+
+/// 目录 `label` 的面板后缀（空/未提供时为空串）。
+fn model_label_suffix(label: Option<&str>) -> String {
+    label
+        .filter(|label| !label.is_empty())
+        .map(|label| format!(" · {label}"))
+        .unwrap_or_default()
 }
 
 /// scoped_catalog 中所有模型的 `provider/model` id（测试用）
 fn scoped_all_ids() -> Vec<String> {
     scoped_catalog()
         .iter()
-        .map(|(p, i, _)| format!("{p}/{i}"))
+        .map(|(p, m)| format!("{p}/{}", m.id))
         .collect()
 }
 
@@ -988,7 +1018,7 @@ mod tests {
         press(&mut st, KeyCode::Enter);
         assert!(st.panel.active);
         assert_eq!(st.panel.top().unwrap().kind, PanelKind::LoginProvider);
-        // 6 个订阅 provider（anthropic + github-copilot/kimi-coding/openai/openrouter/xai）
+        // 7 个订阅 provider（anthropic + github-copilot/google-ai-ultra/kimi-coding/openai/openrouter/xai）
         let items: Vec<String> = st
             .panel
             .top()
@@ -997,9 +1027,10 @@ mod tests {
             .iter()
             .map(|i| i.value.clone())
             .collect();
-        assert_eq!(items.len(), 6);
+        assert_eq!(items.len(), 7);
         assert!(items.contains(&"anthropic".to_string()));
         assert!(items.contains(&"github-copilot".to_string()));
+        assert!(items.contains(&"google-ai-ultra".to_string()));
         assert!(items.contains(&"kimi-coding".to_string()));
         assert!(items.contains(&"openai".to_string()));
         assert!(items.contains(&"openrouter".to_string()));
@@ -1039,7 +1070,7 @@ mod tests {
         assert!(oauth.is_copy_code());
         assert_eq!(
             oauth.redirect_uri_override(),
-            Some(crate::core::oauth::anthropic::COPY_CODE_REDIRECT_URI)
+            Some(crate::core::oauth::anthropic::COPY_CODE_REDIRECT_URI.to_string())
         );
         assert!(
             oauth.auth_url().contains(&crate::utils::http::urlencode(
@@ -1093,6 +1124,8 @@ mod tests {
             available_model_ids: None,
             client_id: None,
             scopes: None,
+            dpop_key: None,
+            dpop_nonce: None,
         };
         crate::core::auth::write_oauth_credential("anthropic", &cred).unwrap();
 

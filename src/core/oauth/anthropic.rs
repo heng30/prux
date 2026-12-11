@@ -176,6 +176,8 @@ async fn post_token(body: Value) -> Result<OAuthCredential> {
         available_model_ids: None,
         client_id: None,
         scopes: None,
+        dpop_key: None,
+        dpop_nonce: None,
     })
 }
 
@@ -226,7 +228,7 @@ mod tests {
         assert!(login.is_copy_code());
         assert_eq!(
             login.redirect_uri_override(),
-            Some(COPY_CODE_REDIRECT_URI),
+            Some(COPY_CODE_REDIRECT_URI.to_string()),
             "token 交换必须回传同一个 redirect_uri"
         );
     }

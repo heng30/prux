@@ -81,6 +81,15 @@ Provider 凭据可通过环境变量提供，例如 `ANTHROPIC_API_KEY`、`OPENA
 - GitHub Copilot：`COPILOT_OAUTH_HOST` 或 `GITHUB_COPILOT_OAUTH_HOST`
 - Kimi：`KIMI_CODE_OAUTH_HOST` 或 `KIMI_OAUTH_HOST`
 
+Google AI Ultra 计划登录（`/login google-ai-ultra`）需要你自己在 Google 侧注册的 OAuth 客户端
+（Google 逐个应用审批，不随程序发布）：
+
+- `GOOGLE_AI_ULTRA_CLIENT_ID`：客户端 id
+- `GOOGLE_AI_ULTRA_CLIENT_SECRET`：客户端 secret
+
+两个变量缺任意一个都会直接报错并点名它们。刷新令牌通过 DPoP 绑定本机生成的 P-256 密钥，
+密钥随凭据存在 `auth.json` 的 `dpopKey` 字段里；删掉该字段等于让这次登录失效。
+
 ### 说明
 
 `bash` 工具会注入上文所列的 `PRUX_*` 会话变量；`powershell` 工具不会注入这些变量。

@@ -163,7 +163,7 @@ async fn step(login: &mut OAuthLogin, events: &Sender<OauthEvent>) -> Step {
         }
         LoginKind::DeviceCode { .. } => String::new(),
     };
-    let redirect = login.redirect_uri_override().map(str::to_string);
+    let redirect = login.redirect_uri_override();
 
     // 1. 用户提交的输入：device 的 AwaitInput 是回答提问，其余是授权码/URL
     if let Some(text) = login.manual_input.take() {

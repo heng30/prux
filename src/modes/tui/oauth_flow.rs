@@ -123,7 +123,7 @@ pub async fn poll(st: &mut App) -> bool {
             }
             _ => String::new(),
         };
-        let redirect = oauth.redirect_uri_override().map(str::to_string);
+        let redirect = oauth.redirect_uri_override();
         let state = parsed.state.unwrap_or(verifier.clone());
         return finish(
             st,
@@ -440,9 +440,9 @@ pub(crate) fn save_credential(st: &mut App, oauth: OAuthLogin, cred: OAuthCreden
 
     st.push_msg(
         format!(
-            "Saved OAuth account for {}. Credentials saved to {}",
-            oauth.provider_name,
-            crate::core::auth::auth_path().display()
+            "{}. Credentials saved to {}",
+            oauth::signed_in_label(&oauth.provider_id, &oauth.provider_name),
+            auth::auth_path().display()
         ),
         MsgLevel::Success,
     );

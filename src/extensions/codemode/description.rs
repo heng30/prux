@@ -1,9 +1,10 @@
-//! `codemode` 工具描述的生成
+//! `codemode` 的工具描述与系统提示段
 //!
-//! 描述是**动态**的：可调工具表一变（激活集合、`tool_search` 加载了新工具…），
-//! 本模块就重新生成，把工具的 TypeScript 声明按 `inlineBudget` 预算内联进去；
-//! 放不下的工具只进命名空间计数，脚本再用 `searchTools()` / `describeTool()` /
-//! `describeNamespace()` 找。
+//! 两者分工：
+//! - 工具描述（[`create_description`]）**每个会话都一样**：只说怎么调、去哪查签名；
+//! - 系统提示段（[`create_section`]）列出脚本能调的工具：命名空间一行一个、无命名空间的
+//!   工具拼成一行，声明按 `inlineBudget` 预算跟在下面（默认 0 = 一个声明也不内联，
+//!   模型用 `await api(...)` 现查）。
 
 use super::{declarations, declarations::render_tool_sample};
 use crate::core::{extensions::ExtensionTool, system_prompt};
@@ -13,12 +14,8 @@ use strum_macros::{EnumIter, EnumString, IntoStaticStr};
 /// 估算 token 时的每 token 字符数（字符数 ÷ 4）。
 pub const CHARS_PER_TOKEN: usize = 4;
 
-/// 默认的内联预算（估算 token 数）。
-pub const DEFAULT_INLINE_BUDGET: usize = 3_000;
-
-/// 工具声明没被全部内联时的提示段
-const DEFERRED_TOOLS_GUIDANCE: &str = r#"Some deferred nested tools may be omitted from this description. They are still available on the global `tools` object and listed in `ALL_TOOLS`.
-To find one, call `await searchTools(query)`, browse a namespace with `await describeNamespace(name)`, or filter `ALL_TOOLS` by `name` and `description`."#;
+/// 默认的内联预算（估算 token 数）：0 = 描述与段里都不内联声明，模型用 `await api(...)` 现查。
+pub const DEFAULT_INLINE_BUDGET: usize = 0;
 
 /// `models.*` 的五个全局签名（类型定义与字段语义在 codemode 文档里，**不进描述**）。
 const MODEL_API_SIGNATURES: &str = r#"```ts
@@ -66,7 +63,7 @@ const INTRO: &str = r#"Run JavaScript code to orchestrate/compose tool calls
 - Runs as the body of an async function in a fresh QuickJS sandbox: top-level `await`/`return` work; no Node, filesystem, network or timers; 256 MB heap.
 - `tools.<name>(args)` calls a nested tool and rejects with its error text on failure, denial or bad arguments; a tool that declares an output schema resolves with its value even on failure. Calls are real and have side effects.
 - `text(value)` / `console.log(...)` append output, `image(<base64 data URI>)` appends an image and saves it to a temp file (the result names its path), top-level `return value` appends like `text()`, `exit()` ends it successfully. With several text items each starts with a `==> text N/M <==` line, and `console` lines follow the other output in one `<console_output>` block.
-- `store(key, value)` / `load(key)` keep JSON values across scripts; `ALL_TOOLS` lists nested tools; `await searchTools(query, { limit, namespace })`, `await describeTool(name)`, `await describeNamespace(name)` find tools and declarations.
+- `store(key, value)` / `load(key)` keep JSON values across scripts; `ALL_TOOLS` lists nested tools; `await api(...)` shows a namespace, a tool's documentation, or `{ query, namespace? }`.
 - Optional first line: `// @options: {"max_output_tokens": 1000, "timeout_ms": 60000}` (output token budget, hard deadline). Docs and examples: {docs}"#;
 
 /// `codemode.mode`：脚本可调的工具在模型侧怎么呈现。
@@ -115,6 +112,8 @@ pub struct Loadout {
     pub descriptions: BTreeMap<String, String>,
     /// `only` 模式下从请求里摘掉声明的工具名
     pub hidden_declarations: Vec<String>,
+    /// 追加进系统提示的段：`(标签名, 正文)`
+    pub sections: Vec<(String, String)>,
 }
 
 /// 单个工具在描述里的一段：`### \`id\` (\`raw name\`)` + 描述与声明。
@@ -234,15 +233,27 @@ fn select_catalog(
     shown
 }
 
-/// 生成 `codemode` 的工具描述。
+/// `codemode` 的工具描述：**每个会话都一样**，只说怎么调、签名去哪查。
 ///
-/// `callable` 是脚本可调的工具（按 `namespace` 分组）；`deferred` 里的工具照旧可调但**不内联**
-/// （脚本用 `searchTools()` 找）；`inline_budget` 为 None 时内联全部非 deferred 工具。
-pub fn create_description(
+/// 脚本能调的工具列在系统提示的 `codemode` 段里（[`create_section`]），描述只指向 `api()`。
+pub fn create_description() -> String {
+    format!("{}\n\n{}", intro_section(), model_api_section())
+}
+
+/// `codemode` 系统提示段：脚本能调的工具清单，`inline_budget` 预算内的声明跟在下面。
+///
+/// - 命名空间一行一个（含只含 deferred 工具的命名空间），后面跟该命名空间内被选中的声明；
+/// - 无命名空间的工具拼成一行名字；
+/// - 没有任何可调工具时返回 `None`（不输出空段）。
+pub fn create_section(
     callable: &[&ExtensionTool],
     deferred: &HashSet<String>,
-    inline_budget: Option<usize>,
-) -> String {
+    inline_budget: usize,
+) -> Option<String> {
+    if callable.is_empty() {
+        return None;
+    }
+
     let mut groups = group_by_namespace(callable);
     for (_, entries) in groups.iter_mut() {
         for entry in entries.iter_mut() {
@@ -250,77 +261,61 @@ pub fn create_description(
         }
     }
 
-    let shown = select_catalog(&groups, inline_budget);
-    let complete = shown.len() == callable.len();
+    let shown = select_catalog(&groups, Some(inline_budget));
+    let mut lines: Vec<String> = Vec::new();
 
-    let mut sections = vec![intro_section()];
-    if !complete {
-        sections.push(DEFERRED_TOOLS_GUIDANCE.to_string());
+    let plain: Vec<&CatalogEntry<'_>> = groups
+        .iter()
+        .filter(|(namespace, _)| namespace.is_none())
+        .flat_map(|(_, entries)| entries.iter())
+        .collect();
+    let listed: Vec<String> = plain
+        .iter()
+        .filter(|entry| !shown.contains(&entry.tool.name))
+        .map(|entry| declarations::to_codemode_identifier(&entry.tool.name))
+        .collect();
+    if !listed.is_empty() {
+        lines.push(format!("Tools scripts can call: {}", listed.join(", ")));
     }
-    sections.push(model_api_section());
-
-    if callable.is_empty() {
-        sections
-            .push("No nested tools: there is currently nothing to call from a script.".to_string());
-        return sections.join("\n\n");
+    for entry in plain.iter().filter(|e| shown.contains(&e.tool.name)) {
+        lines.push(format!("\n{}", entry.section));
     }
 
-    let mut tool_sections = vec![if complete {
-        format!(
-            "Nested tools: COMPLETE list ({} tool{}).",
-            callable.len(),
-            if callable.len() == 1 { "" } else { "s" }
-        )
-    } else {
-        format!(
-            "Nested tools: PARTIAL - {} of {} shown.",
-            shown.len(),
-            callable.len()
-        )
-    }];
-
-    for (namespace, entries) in &groups {
-        let visible: Vec<&CatalogEntry<'_>> = entries
-            .iter()
-            .filter(|e| shown.contains(&e.tool.name))
-            .collect();
-
-        if let Some(namespace) = namespace {
-            let count = format!(
-                "{} tool{}",
-                entries.len(),
-                if entries.len() == 1 { "" } else { "s" }
-            );
-
-            let suffix = if visible.len() == entries.len() {
-                String::new()
-            } else if visible.is_empty() {
-                ", none shown".to_string()
-            } else {
-                format!(", {} shown", visible.len())
-            };
-
-            tool_sections.push(format!("## {namespace} ({count}{suffix})"));
-        }
-
-        for entry in visible {
-            tool_sections.push(entry.section.clone());
+    let namespaces: Vec<&(Option<String>, Vec<CatalogEntry<'_>>)> = groups
+        .iter()
+        .filter(|(namespace, _)| namespace.is_some())
+        .collect();
+    if !namespaces.is_empty() {
+        lines.push(
+            "Namespaces of tools scripts can call; a namespace is not a tool, `api(\"<namespace>\")` shows its tools:"
+                .to_string(),
+        );
+    }
+    for (namespace, entries) in namespaces {
+        let count = entries.len();
+        lines.push(format!(
+            "- {} ({count} tool{})",
+            namespace.as_deref().unwrap_or_default(),
+            if count == 1 { "" } else { "s" }
+        ));
+        for entry in entries.iter().filter(|e| shown.contains(&e.tool.name)) {
+            lines.push(format!("\n{}", entry.section));
         }
     }
 
-    sections.push(tool_sections.join("\n\n"));
-    sections.join("\n\n")
+    Some(lines.join("\n"))
 }
 
 /// 由激活集合算出本次装载的全部改动（`on`/`only` 两种模式，差别见 [`Mode`]）。
 ///
-/// 返回的 `descriptions` 按工具名覆盖描述（含 `codemode` 自己），
-/// `hidden_declarations` 是本次请求不该声明的工具名。
+/// 返回的 `descriptions` 按工具名覆盖描述（含 `codemode` 自己），`hidden_declarations` 是本次请求
+/// 不该声明的工具名，`sections` 是追加进系统提示的 `codemode` 段。
 ///
 /// - `declared`：模型可见的工具（`direct` + 已激活 `deferred` 等）
 /// - `callable`：脚本可调的工具（⊇ `declared`，含 `codemode` exposure 的）
-/// - `is_direct`：按工具名回答它在 `declared` 里是否 `direct` 曝光；决定 `on` 模式下 `codemode` 描述列哪些工具、`only` 模式下隐藏哪些声明
-/// - `deferred`：可调但默认不内联的工具名（预算足够时也只进命名空间计数）
+/// - `is_direct`：按工具名回答它在 `declared` 里是否 `direct` 曝光；决定 `codemode` 段列哪些工具、
+///   `only` 模式下隐藏哪些声明
+/// - `deferred`：可调但默认不内联的工具名（预算足够时也不内联）
 pub fn build_loadout(
     codemode_tool_name: &str,
     declared: &[ExtensionTool],
@@ -328,7 +323,7 @@ pub fn build_loadout(
     is_direct: &dyn Fn(&str) -> bool,
     deferred: &HashSet<String>,
     mode: Mode,
-    inline_budget: Option<usize>,
+    inline_budget: usize,
 ) -> Loadout {
     let callable_refs: Vec<&ExtensionTool> = callable.iter().collect();
     let callable_names: HashSet<&str> = callable.iter().map(|t| t.name.as_str()).collect();
@@ -350,19 +345,17 @@ pub fn build_loadout(
             }
         }
     }
+    descriptions.insert(codemode_tool_name.to_string(), create_description());
 
-    let listed: Vec<&ExtensionTool> = match mode {
-        Mode::On => callable_refs
-            .iter()
-            .copied()
-            .filter(|t| !is_direct(&t.name))
-            .collect(),
-        Mode::Only => callable_refs.clone(),
-    };
-    descriptions.insert(
-        codemode_tool_name.to_string(),
-        create_description(&listed, deferred, inline_budget),
-    );
+    // 段里列“模型没单独声明”的可调工具：`on` 下 direct 工具已经有自己的声明与样例，不必重列。
+    let listed: Vec<&ExtensionTool> = callable_refs
+        .iter()
+        .copied()
+        .filter(|t| mode == Mode::Only || !is_direct(&t.name))
+        .collect();
+    let sections = create_section(&listed, deferred, inline_budget)
+        .map(|body| vec![(codemode_tool_name.to_string(), body)])
+        .unwrap_or_default();
 
     let hidden_declarations = match mode {
         Mode::Only => callable
@@ -380,6 +373,7 @@ pub fn build_loadout(
     Loadout {
         descriptions,
         hidden_declarations,
+        sections,
     }
 }
 
@@ -400,131 +394,124 @@ mod tests {
         t
     }
 
-    /// 无预算时内联全部工具，并标 COMPLETE。
+    /// 工具描述**不含工具声明**：只讲怎么调、签名去哪查。
     #[test]
-    fn lists_every_tool_without_budget() {
+    fn description_is_static() {
+        let text = create_description();
+        assert!(text.contains("Model API"), "{text}");
+        assert!(!text.contains("Nested tools"), "{text}");
+        assert!(!text.contains("### `"), "{text}");
+    }
+
+    /// 预绾 0 时段只列名字与命名空间，不内联任何声明。
+    #[test]
+    fn section_lists_names_without_budget() {
         let tools = [
             tool("read", "Read a file", None),
             tool("bash", "Run a command", None),
         ];
         let refs: Vec<&ExtensionTool> = tools.iter().collect();
-        let text = create_description(&refs, &HashSet::new(), None);
+        let text = create_section(&refs, &HashSet::new(), 0).unwrap();
         assert!(
-            text.contains("Nested tools: COMPLETE list (2 tools)."),
+            text.contains("Tools scripts can call: read, bash"),
             "{text}"
         );
+        assert!(!text.contains("### `"), "{text}");
+    }
+
+    /// 预绾够时把声明内联进段里。
+    #[test]
+    fn section_inlines_declarations_within_budget() {
+        let tools = [tool("read", "Read a file", None)];
+        let refs: Vec<&ExtensionTool> = tools.iter().collect();
+        let text = create_section(&refs, &HashSet::new(), 10_000).unwrap();
+        assert!(text.contains("codemode tool declaration:"), "{text}");
         assert!(text.contains("### `read`"), "{text}");
-        assert!(text.contains("### `bash`"), "{text}");
-        assert!(!text.contains("PARTIAL"), "{text}");
+        // 声明展示后就不再重复列名
+        assert!(!text.contains("Tools scripts can call"), "{text}");
     }
 
-    /// 预算不够时只内联放得下的，并给出 PARTIAL + 提示。
+    /// 命名空间一行一个（带工具数）；无命名空间的工具拼成一行名字排在前面。
     #[test]
-    fn respects_inline_budget() {
-        let tools = [
-            tool("read", "Read a file", None),
-            tool("bash", "Run a command", None),
-        ];
-        let refs: Vec<&ExtensionTool> = tools.iter().collect();
-        let text = create_description(&refs, &HashSet::new(), Some(1));
-        assert!(
-            text.contains("Nested tools: PARTIAL - 0 of 2 shown."),
-            "{text}"
-        );
-        assert!(
-            text.contains("Some deferred nested tools may be omitted"),
-            "{text}"
-        );
-    }
-
-    /// 命名空间分组：无命名空间的排前，命名空间带工具计数。
-    #[test]
-    fn groups_by_namespace() {
+    fn section_groups_by_namespace() {
         let tools = [
             tool("read", "Read a file", None),
             tool("mcp__a__x", "A", Some("ologs")),
             tool("mcp__a__y", "B", Some("ologs")),
         ];
         let refs: Vec<&ExtensionTool> = tools.iter().collect();
-        let text = create_description(&refs, &HashSet::new(), None);
-        assert!(text.contains("## ologs (2 tools)"), "{text}");
-        let plain = text.find("### `read`").unwrap();
-        let grouped = text.find("## ologs").unwrap();
-        assert!(plain < grouped, "{text}");
+        let text = create_section(&refs, &HashSet::new(), 0).unwrap();
+        assert!(text.contains("Tools scripts can call: read"), "{text}");
+        assert!(text.contains("- ologs (2 tools)"), "{text}");
+        let listed = text.find("Tools scripts can call").unwrap();
+        let grouped = text.find("- ologs").unwrap();
+        assert!(listed < grouped, "{text}");
     }
 
-    /// deferred 工具可调但不内联（预算足够时也只进计数）。
+    /// deferred 工具可调但不内联（预绾足够时也只进计数）。
     #[test]
     fn deferred_tools_are_not_inlined() {
         let tools = [tool("hidden_one", "Deferred", None)];
         let refs: Vec<&ExtensionTool> = tools.iter().collect();
         let deferred: HashSet<String> = ["hidden_one".to_string()].into_iter().collect();
-        let text = create_description(&refs, &deferred, None);
+        let text = create_section(&refs, &deferred, 10_000).unwrap();
         assert!(!text.contains("### `hidden_one`"), "{text}");
         assert!(
-            text.contains("Nested tools: PARTIAL - 0 of 1 shown."),
+            text.contains("Tools scripts can call: hidden_one"),
             "{text}"
         );
     }
 
-    /// 空工具表给出明确说明。
+    /// 没有任何可调工具时不输出空段。
     #[test]
-    fn empty_catalog_says_so() {
-        let text = create_description(&[], &HashSet::new(), None);
-        assert!(text.contains("No nested tools"), "{text}");
+    fn empty_catalog_has_no_section() {
+        assert!(create_section(&[], &HashSet::new(), 0).is_none());
     }
 
     /// 描述带 `models.*` 的签名清单与文档路径；类型定义已搬进文档，不得再回描述里。
     #[test]
     fn description_includes_model_api_signatures_and_docs_path() {
-        let tools = [tool("read", "Read a file", None)];
-        let refs: Vec<&ExtensionTool> = tools.iter().collect();
-        for text in [
-            create_description(&refs, &HashSet::new(), None),
-            create_description(&[], &HashSet::new(), None),
-        ] {
-            assert!(text.contains("Model API"), "{text}");
-            assert!(
-                text.contains("getModelsOfType(type: ModelType, provider?: string)"),
-                "{text}"
-            );
-            assert!(
-                text.contains("classify(model: ModelInfo, context: ClassifierContext)"),
-                "{text}"
-            );
-            assert!(
-                text.contains("generateImages(model: ModelInfo, context: ImagesContext)"),
-                "{text}"
-            );
-            let docs = crate::core::system_prompt::docs_dir()
-                .join("extensions")
-                .join("codemode.md")
-                .to_string_lossy()
-                .to_string();
-            assert!(text.contains(&docs), "应指向 codemode 文档 {docs}: {text}");
-            // 类型块搬走后不得再回来（固定开销主要靠这一条守住）
-            assert!(!text.contains("interface ModelInfo"), "{text}");
-            assert!(!text.contains("type ClassifierQuestion"), "{text}");
-            assert!(!text.contains("type ModelType"), "{text}");
-        }
+        let text = create_description();
+        assert!(text.contains("Model API"), "{text}");
+        assert!(
+            text.contains("getModelsOfType(type: ModelType, provider?: string)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("classify(model: ModelInfo, context: ClassifierContext)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("generateImages(model: ModelInfo, context: ImagesContext)"),
+            "{text}"
+        );
+        let docs = crate::core::system_prompt::docs_dir()
+            .join("extensions")
+            .join("codemode.md")
+            .to_string_lossy()
+            .to_string();
+        assert!(text.contains(&docs), "应指向 codemode 文档 {docs}: {text}");
+        // 类型块搬走后不得再回来（固定开销主要靠这一条守住）
+        assert!(!text.contains("interface ModelInfo"), "{text}");
+        assert!(!text.contains("type ClassifierQuestion"), "{text}");
+        assert!(!text.contains("type ModelType"), "{text}");
     }
 
-    /// 2.7：固定开销（压缩后的 INTRO + Model API，不含工具声明段）压到 ~500 token 量级。
+    /// 固定开销（压缩后的 INTRO + Model API）压到 ~500 token 量级。
     ///
-    /// 这部上限的真正意图是守「类型定义不回流描述」（见下方三条断言）；
-    /// 数值本身是量出来的：类型块搬走后曾降到 ~460，2.7 补上 image 落盘与
-    /// 输出分隔说明后升到 ~520，因此上限定在 530。
+    /// 真正要守的是「类型定义与工具声明不回流描述」（见上下两个用例）；
+    /// 数值是量出来的：类型块搬走后降到 ~460，2.7 补上 image 落盘与输出分隔说明后 ~520，上限定 530。
     #[test]
     fn fixed_overhead_stays_small() {
-        let text = create_description(&[], &HashSet::new(), None);
+        let text = create_description();
         let tokens = text.chars().count().div_ceil(CHARS_PER_TOKEN);
         assert!(
             tokens <= 530,
-            "固定开销 {tokens} token，已超出 ~500 的目标（类型定义是否又回描述里了？）: {text}"
+            "固定开销 {tokens} token，已超出 ~500 的目标（类型定义或工具声明又回描述里了？）: {text}"
         );
     }
 
-    /// `on` 模式：direct 工具的声明改写成「描述 + 脚本声明」，codemode 描述只列非 direct。
+    /// `on` 模式：direct 工具的声明改写成「描述 + 脚本声明」，段里只列非 direct。
     #[test]
     fn on_mode_appends_declarations_to_direct_tools() {
         let declared = [tool("read", "Read a file", None)];
@@ -539,19 +526,24 @@ mod tests {
             &|n| n == "read",
             &HashSet::new(),
             Mode::On,
-            None,
+            0,
         );
         assert!(
             loadout.descriptions["read"].contains("codemode tool declaration:"),
             "{:?}",
             loadout.descriptions
         );
-        assert!(loadout.descriptions["codemode"].contains("### `mcp_x`"));
-        assert!(!loadout.descriptions["codemode"].contains("### `read`"));
+        let section = &loadout.sections[0];
+        assert_eq!(section.0, "codemode");
+        assert!(
+            section.1.contains("Tools scripts can call: mcp_x"),
+            "{section:?}"
+        );
+        assert!(!section.1.contains("read"), "{section:?}");
         assert!(loadout.hidden_declarations.is_empty());
     }
 
-    /// `only` 模式：direct 工具的声明进 hidden_declarations，codemode 描述列全部。
+    /// `only` 模式：direct 工具的声明进 hidden_declarations，段里仍然列它们。
     #[test]
     fn only_mode_hides_direct_declarations() {
         let declared = [tool("read", "Read a file", None)];
@@ -563,15 +555,21 @@ mod tests {
             &|n| n == "read",
             &HashSet::new(),
             Mode::Only,
-            None,
+            0,
         );
         assert_eq!(loadout.hidden_declarations, vec!["read".to_string()]);
-        assert!(loadout.descriptions["codemode"].contains("### `read`"));
+        assert!(
+            loadout.sections[0]
+                .1
+                .contains("Tools scripts can call: read"),
+            "{:?}",
+            loadout.sections
+        );
     }
 
-    /// 可调工具为空时描述只含指令段 + 「没有工具」说明。
+    /// 可调工具为空时不出段，描述也不提工具清单。
     #[test]
-    fn no_callable_tools_says_so() {
+    fn no_callable_tools_makes_no_section() {
         let loadout = build_loadout(
             "codemode",
             &[],
@@ -579,13 +577,10 @@ mod tests {
             &|_| false,
             &HashSet::new(),
             Mode::On,
-            None,
+            0,
         );
-        assert!(
-            loadout.descriptions["codemode"].contains("No nested tools"),
-            "{:?}",
-            loadout.descriptions
-        );
+        assert!(loadout.sections.is_empty(), "{:?}", loadout.sections);
+        assert!(!loadout.descriptions["codemode"].contains("Tools scripts can call"));
     }
 
     /// strum 派生的双向转换：`as_str` 是规范小写名，`parse` 去空白且大小写不敏感。

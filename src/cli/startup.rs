@@ -635,8 +635,8 @@ fn stage_session_repair_for_tui_req(req: SessionRepairRequest) -> Option<Session
     None
 }
 
-/// 解析启动 scope 名单：--models CLI 优先，否则 settings.enabledModels
-/// （对齐 pi `parsed.models ?? getEnabledModels`）。无匹配的 pattern 打印 warning 诊断。
+/// 解析启动 scope 名单：--models CLI 优先，否则 settings.enabledModels.
+/// 无匹配的 pattern 打印 warning 诊断。
 /// 返回有序 ScopedModel（provider/id + 可选 thinking）。
 fn resolve_startup_scope(parsed: &Args, settings: &Settings) -> Vec<ScopedModel> {
     let scope_patterns: Vec<String> = if !parsed.models.is_empty() {
@@ -652,12 +652,13 @@ fn resolve_startup_scope(parsed: &Args, settings: &Settings) -> Vec<ScopedModel>
     let available: Vec<AvailableModel> = core::auth::list_configured_providers()
         .iter()
         .flat_map(|p| {
-            core::model_resolver::list_models(p)
+            core::model_resolver::listed_models(p)
                 .into_iter()
-                .map(|(id, name)| AvailableModel {
+                .map(|model| AvailableModel {
                     provider: p.clone(),
-                    id,
-                    name,
+                    id: model.id,
+                    name: model.name,
+                    rank: model.rank,
                 })
         })
         .collect();

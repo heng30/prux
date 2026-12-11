@@ -317,7 +317,7 @@ fn compose_tools(
         }
     }
 
-    let hidden = apply_prepare_loadout(rebuild_ctx, &mut tools, injected);
+    let (hidden, sections) = apply_prepare_loadout(rebuild_ctx, &mut tools, injected);
 
     // 系统提示得等 `hidden` 算完才能建：「Available tools」只列本次请求真正声明的工具，
     // 被摘掉声明的（如 `codemode.mode = only` 下的直接工具）不能还挂在提示里让模型直接调。
@@ -331,6 +331,7 @@ fn compose_tools(
         context_files: rebuild_ctx.context_files.clone(),
         skills: skills.to_vec(),
         custom_prompt: rebuild_ctx.system_prompt.clone(),
+        sections,
     });
 
     (sp, tools, hidden)
@@ -430,12 +431,12 @@ fn script_tools_for(
 }
 
 /// 执行每个扩展的 [`Extension::prepare_loadout`]：把描述覆盖写回 `tools`，返回本次请求
-/// 要隐藏声明的工具名（仍激活、仍可被脚本/嵌套调）。
+/// 要隐藏声明的工具名（仍激活、仍可被脚本/嵌套调）与要追加进系统提示的段。
 fn apply_prepare_loadout(
     rebuild_ctx: &ToolRebuildCtx,
     tools: &mut [(String, String, Value)],
     injected: &[InjectedChildTool],
-) -> Vec<String> {
+) -> (Vec<String>, Vec<(String, String)>) {
     let builtin_names = tools::all_tool_names();
     let mut declared: Vec<ExtensionTool> = tools
         .iter()
@@ -466,6 +467,7 @@ fn apply_prepare_loadout(
     };
 
     let mut hidden: Vec<String> = Vec::new();
+    let mut sections: Vec<(String, String)> = Vec::new();
     for ext in core::extensions::registered() {
         let changes = ext.prepare_loadout(&loadout);
         for (name, description) in changes.descriptions {
@@ -479,8 +481,10 @@ fn apply_prepare_loadout(
                 hidden.push(name);
             }
         }
+
+        sections.extend(changes.sections);
     }
-    hidden
+    (hidden, sections)
 }
 
 /// 扩展对模型可见的工具：`filter_extension_tools` 过滤后，再按 [`ToolExposure`] 与
@@ -10156,24 +10160,19 @@ mod tests {
         crate::core::extensions::set_extension_enabled("codemode", true);
 
         let ctx = ToolRebuildCtx::default();
-        let (_, tools, hidden) = compose_tools(".", &[], &ctx, &[]);
+        let (prompt, tools, hidden) = compose_tools(".", &[], &ctx, &[]);
         // 默认 `on` 模式不隐藏任何声明。
         assert!(hidden.is_empty(), "{hidden:?}");
 
-        let codemode = tools
-            .iter()
-            .find(|(n, _, _)| n == crate::extensions::codemode::TOOL_NAME)
-            .expect("codemode 应在工具表里");
-        // `on` 模式下：只有「不单独声明」的工具（`codemode` exposure）进 codemode 的描述。
+        // `on` 模式下：只有「不单独声明」的工具（`codemode` exposure）进 codemode 段；
+        // 工具清单整体搬出了工具描述。
         assert!(
-            codemode.1.contains("### `cm_internal_tool`"),
-            "codemode 描述应内联非 direct 的可调工具：{}",
-            codemode.1
+            prompt.contains("<codemode>\nTools scripts can call: cm_internal_tool"),
+            "codemode 段应列出非 direct 的可调工具：{prompt}"
         );
         assert!(
-            !codemode.1.contains("### `cm_probe_tool`"),
-            "direct 工具不进 codemode 描述：{}",
-            codemode.1
+            !prompt.contains("cm_probe_tool"),
+            "direct 工具不进 codemode 段：{prompt}"
         );
         // 模型看不到 `codemode` exposure 的探针工具。
         assert!(tools.iter().all(|(n, _, _)| n != "cm_internal_tool"));
@@ -10248,14 +10247,9 @@ mod tests {
             !prompt.contains("- read:") && !prompt.contains("- bash:"),
             "only 模式下内置工具不应出现在系统提示里：{prompt}"
         );
-        let codemode = tools
-            .iter()
-            .find(|(n, _, _)| n == crate::extensions::codemode::TOOL_NAME)
-            .expect("codemode 应在工具表里");
         assert!(
-            codemode.1.contains("### `cm_only_tool`"),
-            "only 模式下可调工具应全部列进 codemode 描述：{}",
-            codemode.1
+            prompt.contains("cm_only_tool") && prompt.contains("read"),
+            "only 模式下可调工具应全部列进 codemode 段：{prompt}"
         );
 
         _ = crate::core::extensions::unregister_extension("codemode");

@@ -583,6 +583,12 @@ pub fn write_oauth_credential(provider: &str, cred: &OAuthCredential) -> Result<
         if let Some(scopes) = &cred.scopes {
             entry["scopes"] = serde_json::json!(scopes);
         }
+        if let Some(key) = &cred.dpop_key {
+            entry["dpopKey"] = serde_json::json!(key);
+        }
+        if let Some(nonce) = &cred.dpop_nonce {
+            entry["dpopNonce"] = serde_json::json!(nonce);
+        }
         obj.insert(provider.to_string(), entry);
     })
 }
@@ -619,6 +625,14 @@ pub fn read_oauth_credential(provider: &str) -> Option<OAuthCredential> {
                 .filter_map(|v| v.as_str().map(|s| s.to_string()))
                 .collect()
         }),
+        dpop_key: entry
+            .get("dpopKey")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string()),
+        dpop_nonce: entry
+            .get("dpopNonce")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string()),
     })
 }
 
@@ -892,6 +906,8 @@ mod tests {
                 available_model_ids: None,
                 client_id: None,
                 scopes: None,
+                dpop_key: None,
+                dpop_nonce: None,
             };
             write_oauth_credential("anthropic", &cred).unwrap();
             assert!(has_auth("anthropic"));
@@ -945,6 +961,8 @@ mod tests {
                 available_model_ids: None,
                 client_id: None,
                 scopes: None,
+                dpop_key: None,
+                dpop_nonce: None,
             };
             write_oauth_credential(provider, &cred).unwrap();
 
@@ -1002,6 +1020,8 @@ mod tests {
                 available_model_ids: None,
                 client_id: None,
                 scopes: None,
+                dpop_key: None,
+                dpop_nonce: None,
                 enterprise_url: None,
             };
             write_oauth_credential("deepseek", &cred).unwrap();
@@ -1029,6 +1049,8 @@ mod tests {
                 available_model_ids: None,
                 client_id: Some("client-issued".into()),
                 scopes: Some(vec!["openid".into(), "chatgpt.tokens.use.direct".into()]),
+                dpop_key: None,
+                dpop_nonce: None,
             };
             write_oauth_credential("openai", &cred).unwrap();
             let stored = read_oauth_credential("openai").unwrap();
@@ -1091,6 +1113,8 @@ mod tests {
                     available_model_ids: None,
                     client_id: None,
                     scopes: None,
+                    dpop_key: None,
+                    dpop_nonce: None,
                 },
             )
             .unwrap();

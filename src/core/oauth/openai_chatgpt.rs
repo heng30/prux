@@ -245,6 +245,8 @@ fn credential_from_token(
         available_model_ids: None,
         client_id: Some(client_id.to_string()),
         scopes: Some(scopes),
+        dpop_key: None,
+        dpop_nonce: None,
     })
 }
 

@@ -158,6 +158,7 @@ mod tests {
             context_files: Vec::new(),
             skills: Vec::new(),
             custom_prompt: None,
+            sections: Vec::new(),
         }
     }
 

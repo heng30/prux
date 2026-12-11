@@ -100,6 +100,10 @@ clap = { version = "4.6", default-features = false, features = [
   "suggestions",
   "error-context",
 ] }
+p256 = { version = "0.14", default-features = false, features = [
+  "std",
+  "ecdsa",
+] }
 rmcp = { version = "3.13", default-features = false, features = [
   "client",
   "auth",

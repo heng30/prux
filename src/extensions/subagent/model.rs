@@ -49,6 +49,8 @@ struct CatalogEntry {
     id: String,
     /// 友好名（fuzzy 匹配也看它）。
     name: String,
+    /// 同族排序权重（目录 `rank`，缺省 0）。
+    rank: i64,
 }
 
 /// 可用型号：进程内缓存一次。
@@ -71,6 +73,7 @@ fn catalog() -> Vec<CatalogEntry> {
                     provider: p.clone(),
                     id,
                     name,
+                    rank: 0,
                 })
             })
             .collect()
@@ -214,6 +217,7 @@ pub(crate) fn check_scope(
             provider: m.provider.clone(),
             id: m.id.clone(),
             name: m.name.clone(),
+            rank: m.rank,
         })
         .collect();
 
@@ -252,6 +256,7 @@ pub(crate) fn set_catalog_for_test(entries: &[(&str, &str, &str)]) {
             provider: (*p).to_string(),
             id: (*id).to_string(),
             name: (*name).to_string(),
+            rank: 0,
         })
         .collect();
     *test_catalog_slot().lock().unwrap() = Some(list);

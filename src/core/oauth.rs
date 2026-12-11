@@ -13,6 +13,7 @@
 pub mod anthropic;
 pub mod copilot;
 pub mod device_code;
+pub mod google_ai_ultra;
 pub mod kimi;
 pub mod openai_chatgpt;
 pub mod openrouter;
@@ -92,6 +93,12 @@ pub struct OAuthCredential {
     /// 授权 scope 列表（仅 openai；记录签发时的授权范围）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scopes: Option<Vec<String>>,
+    /// DPoP 私钥（JWK JSON；仅 google-ai-ultra）——刷新时用它给 token 端点签 proof
+    #[serde(rename = "dpopKey", default, skip_serializing_if = "Option::is_none")]
+    pub dpop_key: Option<String>,
+    /// 最近一次拿到的 `DPoP-Nonce`（仅 google-ai-ultra）——带上它可少一次 `use_dpop_nonce` 往返
+    #[serde(rename = "dpopNonce", default, skip_serializing_if = "Option::is_none")]
+    pub dpop_nonce: Option<String>,
 }
 
 impl OAuthCredential {
@@ -123,6 +130,8 @@ impl Default for OAuthCredential {
             available_model_ids: None,
             client_id: None,
             scopes: None,
+            dpop_key: None,
+            dpop_nonce: None,
         }
     }
 }
@@ -144,6 +153,8 @@ pub fn simple_credential(
         available_model_ids: None,
         client_id: None,
         scopes: None,
+        dpop_key: None,
+        dpop_nonce: None,
     }
 }
 
@@ -544,11 +555,18 @@ impl OAuthLogin {
         matches!(&self.kind, LoginKind::AuthorizeCopyCode { .. })
     }
 
-    /// token 交换时覆盖 provider 默认 `redirect_uri` 的值；
-    /// 复制授权码流用 provider 侧回调地址（本地回调流返回 None，用 provider 默认）。
-    pub fn redirect_uri_override(&self) -> Option<&str> {
+    /// token 交换时用的 `redirect_uri`（必须与授权请求里的完全一致）。
+    ///
+    /// 复制授权码流是 provider 侧回调地址；浏览器流是**实际绑定端口**拼出的本地地址
+    /// （固定端口被占时会回落到随机端口，写死常量会与授权请求不一致）；
+    /// 没绑上回调服务器（只能粘贴）时返回 `None`，由 provider 用自己的默认值。
+    pub fn redirect_uri_override(&self) -> Option<String> {
         match &self.kind {
-            LoginKind::AuthorizeCopyCode { redirect_uri, .. } => Some(redirect_uri),
+            LoginKind::AuthorizeCopyCode { redirect_uri, .. } => Some(redirect_uri.clone()),
+            LoginKind::AuthorizeCode {
+                server: Some(server),
+                ..
+            } => Some(server.callback_url()),
             _ => None,
         }
     }
@@ -625,11 +643,22 @@ pub fn start_login(provider_id: &str) -> Result<OAuthLogin> {
         "github-copilot" => Ok(copilot::start_device_flow()),
         "openrouter" => openrouter::start_authorize_flow(),
         "openai" => openai_chatgpt::start_authorize_flow(),
+        "google-ai-ultra" => google_ai_ultra::start_authorize_flow(),
         _ => Err(Error::msg(format!(
             "OAuth login flow not implemented for provider: {}",
             provider_id
         ))),
     }
+}
+
+/// 登录成功时的文案（`signedInLabel`）：provider 可覆盖默认的「Saved OAuth account for …」。
+///
+/// 目前只有 `google-ai-ultra` 覆盖——它登录的是订阅计划而不是「一个账号」。
+pub fn signed_in_label(provider_id: &str, provider_name: &str) -> String {
+    if provider_id == google_ai_ultra::PROVIDER_ID {
+        return google_ai_ultra::signed_in_label().to_string();
+    }
+    format!("Saved OAuth account for {provider_name}")
 }
 
 /// 该 provider 是否需要让用户先选登录方式（浏览器回调 / 复制授权码）。
@@ -692,6 +721,15 @@ pub async fn exchange_login(
         "anthropic" => anthropic::exchange_code(code, state, verifier, redirect_uri).await,
         "openrouter" => openrouter::exchange_code(code, verifier).await,
         "openai" => openai_chatgpt::exchange_code(code, verifier, client_id).await,
+        // Google 的回调地址由本次绑定端口决定，必须原样回传；`state` 同时用作 OIDC nonce。
+        "google-ai-ultra" => {
+            let redirect = redirect_uri.ok_or_else(|| {
+                Error::msg(
+                    "Google AI Ultra sign-in needs the redirect URI used for the authorization",
+                )
+            })?;
+            google_ai_ultra::exchange_code(code, verifier, state, redirect).await
+        }
         _ => Err(Error::msg(format!(
             "OAuth token exchange not implemented for provider: {}",
             provider_id
@@ -709,6 +747,7 @@ pub async fn refresh_oauth(provider_id: &str, cred: &OAuthCredential) -> Result<
         "github-copilot" => copilot::refresh_token(cred).await,
         "openrouter" => Ok(cred.clone()),
         "openai" => openai_chatgpt::refresh_token(cred).await,
+        "google-ai-ultra" => google_ai_ultra::refresh_token(cred).await,
         _ => Err(Error::msg(format!(
             "OAuth token refresh not implemented for provider: {}",
             provider_id
@@ -776,6 +815,8 @@ mod tests {
             available_model_ids: None,
             client_id: None,
             scopes: None,
+            dpop_key: None,
+            dpop_nonce: None,
         };
         assert!(c.expired(1001));
         assert!(!c.expired(999));
@@ -788,6 +829,8 @@ mod tests {
             available_model_ids: None,
             client_id: None,
             scopes: None,
+            dpop_key: None,
+            dpop_nonce: None,
         };
         assert!(!permanent.refreshable());
         assert!(permanent.is_permanent());

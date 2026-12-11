@@ -115,6 +115,8 @@ async fn exchange_code_at(token_url: &str, code: &str, verifier: &str) -> Result
         available_model_ids: None,
         client_id: None,
         scopes: None,
+        dpop_key: None,
+        dpop_nonce: None,
     })
 }
 
@@ -227,6 +229,8 @@ mod tests {
             available_model_ids: None,
             client_id: None,
             scopes: None,
+            dpop_key: None,
+            dpop_nonce: None,
         })
     }
 }

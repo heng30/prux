@@ -54,7 +54,7 @@ return b;
 
 ## 工具声明里的约束标签
 
-`ALL_TOOLS`、`describeTool()` 与 `searchTools()` 给出的声明样例，与描述里的签名清单同源：
+`ALL_TOOLS`、`describeTool()`、`api()` 与 `searchTools()` 给出的声明样例同源：
 属性类型里表达不了的 JSON Schema 约束写在属性注释行上。
 
 ```ts
@@ -169,9 +169,14 @@ declare const models: {
 
 ## 呈现方式与预算
 
-`mode` / `inlineBudget` 控制模型看到什么（配置在 `agent_dir()/extensions/codemode.json`）：`on`（默认）下 `direct` 工具照常声明、各自描述末尾附上
-脚本调用样例，`codemode` 的描述只列「不单独声明」的工具；`only` 下可调工具全部收进
-`codemode` 的描述、请求里不再声明它们。预算放不下的工具用 `searchTools()` 找。
+脚本能调的工具列在系统提示的 `<codemode>` 段里（不是工具描述）：无命名空间的工具拼成一行名字，
+命名空间一行一个（带工具数，含只装着延迟工具的命名空间）。`codemode` 工具自己的描述**每个会话都
+一样**，只说怎么调与签名去哪查。
+
+`mode` / `inlineBudget` 控制模型看到什么（配置在 `agent_dir()/extensions/codemode.json`）：
+`on`（默认）下 `direct` 工具照常声明、各自描述末尾附上脚本调用样例，段里只列「不单独声明」的工具；
+`only` 下可调工具全部收进段里、请求里不再声明它们。`inlineBudget` 默认 **0**：段里只列名字与
+命名空间，一个声明也不内联，签名由 `await api(...)` 现查。
 
 改配置：`/codemode` 开关设置面板（Space/Enter 循环档位、立即落盘），`/codemode show` 打印
 当前值与配置文件路径；也可直接手写 `codemode.json`（`inlineBudget` 填表外任意非负整数亦可）。

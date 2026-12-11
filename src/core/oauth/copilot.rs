@@ -364,6 +364,8 @@ impl DeviceCodeHandler for CopilotHandler {
                     available_model_ids: available,
                     client_id: None,
                     scopes: None,
+                    dpop_key: None,
+                    dpop_nonce: None,
                 },
                 progress,
             ))
@@ -520,6 +522,8 @@ pub async fn refresh_token(cred: &OAuthCredential) -> Result<OAuthCredential> {
         available_model_ids: available,
         client_id: None,
         scopes: None,
+        dpop_key: None,
+        dpop_nonce: None,
     })
 }
 

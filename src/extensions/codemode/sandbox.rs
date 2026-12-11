@@ -899,7 +899,7 @@ mod tests {
         // 大小写/非字母数字不敏感地给出近似名
         assert_eq!(
             attempt("tools.Echo").await,
-            "tools.Echo does not exist. Did you mean tools.echo? ALL_TOOLS lists every tool; searchTools(query) finds tools by topic. Check for a member with \"Echo\" in tools."
+            "tools.Echo does not exist. Did you mean tools.echo? await api(\"Echo\") shows the APIs it may mean; ALL_TOOLS lists every tool. Check for a member with \"Echo\" in tools."
         );
         // 成员数不超过 20 时列出全部
         assert!(
@@ -1233,6 +1233,59 @@ mod tests {
         )
         .await;
         assert_eq!(out.value, Some(json!([true, "function", "plain-ok"])));
+    }
+
+    /// 命名空间工具可以用成员形式写：`tools.mcp__dev_radius.get()` 等价于
+    /// `tools.mcp__dev_radius__get()`；把命名空间当函数调时报错并给出正确写法。
+    #[tokio::test]
+    async fn namespace_tools_accept_member_form() {
+        let host = Arc::new(FakeHost {
+            seen: Mutex::new(Vec::new()),
+        });
+        let request = SandboxRequest {
+            code: "const a = await tools.mcp__dev_radius.get({id: 1});\nconst b = await tools.mcp.dev_radius.get({id: 2});\nreturn [a, b];".to_string(),
+            tools: vec![ScriptTool {
+                name: "mcp__dev_radius__get".to_string(),
+                js_name: "mcp__dev_radius__get".to_string(),
+                description: "get tool".to_string(),
+            }],
+            globals: Vec::new(),
+            store: BTreeMap::new(),
+            timeout_ms: Some(10_000),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let out = run(request, host.clone()).await;
+        assert!(out.ok, "{out:?}");
+        let seen = host.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].1, "mcp__dev_radius__get");
+        assert_eq!(seen[1].1, "mcp__dev_radius__get");
+        assert_eq!(seen[0].2, json!({"id": 1}));
+        assert_eq!(seen[1].2, json!({"id": 2}));
+
+        let host = Arc::new(FakeHost {
+            seen: Mutex::new(Vec::new()),
+        });
+        let request = SandboxRequest {
+            code: "return tools.mcp__dev_radius({});".to_string(),
+            tools: vec![ScriptTool {
+                name: "mcp__dev_radius__get".to_string(),
+                js_name: "mcp__dev_radius__get".to_string(),
+                description: "get tool".to_string(),
+            }],
+            globals: Vec::new(),
+            store: BTreeMap::new(),
+            timeout_ms: Some(10_000),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let out = run(request, host).await;
+        assert!(!out.ok);
+        assert!(
+            out.error
+                .as_ref()
+                .is_some_and(|e| e.message.contains("is a namespace, not a tool")),
+            "{out:?}"
+        );
     }
 
     /// 直接跑 `finish`（无已收集输出），用于校验过桥载荷。

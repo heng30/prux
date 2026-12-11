@@ -40,6 +40,7 @@ pub const SUPPORTED_PROVIDERS: &[&str] = &[
     "fireworks",
     "github-copilot",
     "google",
+    "google-ai-ultra",
     "groq",
     "huggingface",
     "kimi-coding",
@@ -1085,6 +1086,11 @@ pub fn list_models(provider: &str) -> Vec<(String, String)> {
     list_models_of_type(provider, ModelType::Chat)
 }
 
+/// 同 [`list_models`]，但带目录 `rank` / `label`（按 `rank` 升序）。
+pub fn listed_models(provider: &str) -> Vec<ListedModel> {
+    listed_models_of_type(provider, ModelType::Chat)
+}
+
 /// 当前凭据下某个 provider 的分类器条目是否应当隐藏。
 ///
 /// 只有 openai 命中：Sign in with ChatGPT 只签发 Responses API 的 token，Decisions API 会拒绝它。
@@ -1092,11 +1098,32 @@ pub fn classifier_hidden_by_chatgpt_sign_in(provider: &str) -> bool {
     provider == "openai" && auth::read_oauth_credential(provider).is_some()
 }
 
+/// 目录里的一条模型（列表展示用）：id、展示名、同族排序权重与来源注记。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedModel {
+    /// provider 内模型 id（请求时作为 model 名）。
+    pub id: String,
+    /// 展示名（目录 `name`，缺失时回退为 id）。
+    pub name: String,
+    /// 同族内排序权重（目录 `rank`，缺省 0，越小越靠前）。
+    pub rank: i64,
+    /// 展示名旁的来源注记（目录 `label`，如 `preset` / `hf cache`）；未提供为 None。
+    pub label: Option<String>,
+}
+
 /// 指定 [`ModelType`] 的模型列表（id, 展示名）。
 ///
 /// 图片生成（[`crate::core::provider::generate_images`]）用它列 `type: image` 条目；
 /// 分类器（[`crate::core::provider::classify`]）用它列 `type: classifier` 条目。
 pub fn list_models_of_type(provider: &str, kind: ModelType) -> Vec<(String, String)> {
+    listed_models_of_type(provider, kind)
+        .into_iter()
+        .map(|m| (m.id, m.name))
+        .collect()
+}
+
+/// 指定 [`ModelType`] 的模型列表，带目录 `rank` / `label`（按 `rank` 升序、同权重保持目录顺序）。
+pub fn listed_models_of_type(provider: &str, kind: ModelType) -> Vec<ListedModel> {
     // ChatGPT 登录取到的凭据到不了 Decisions API，该登录态下列不出分类器条目
     if kind == ModelType::Classifier && classifier_hidden_by_chatgpt_sign_in(provider) {
         return Vec::new();
@@ -1111,7 +1138,7 @@ pub fn list_models_of_type(provider: &str, kind: ModelType) -> Vec<(String, Stri
             .map(|ids| ids.into_iter().collect())
     };
 
-    let mut out: Vec<(String, String)> = items
+    let mut out: Vec<ListedModel> = items
         .iter()
         .filter(|m| ModelType::from_catalog(m.get("type")) == Some(kind))
         .filter(|m| {
@@ -1125,18 +1152,30 @@ pub fn list_models_of_type(provider: &str, kind: ModelType) -> Vec<(String, Stri
         .filter_map(|m| {
             let id = m.get("id").and_then(|v| v.as_str())?;
             let name = m.get("name").and_then(|v| v.as_str()).unwrap_or(id);
-            Some((id.to_string(), name.to_string()))
+            Some(ListedModel {
+                id: id.to_string(),
+                name: name.to_string(),
+                rank: m.get("rank").and_then(|v| v.as_i64()).unwrap_or(0),
+                label: m.get("label").and_then(|v| v.as_str()).map(str::to_string),
+            })
         })
         .collect();
 
-    // 虚拟模型出现在自己类型的列表里：同名的物理条目被隐藏。
+    // 虚拟模型出现在自己类型的列表里：同名的物理条目被隐藏（虚拟模型不参与 rank，恒为 0）。
     let virtuals = virtual_models::list_for_provider_of_type(provider, kind);
     if !virtuals.is_empty() {
         let hidden: HashSet<&str> = virtuals.iter().map(|(id, _)| id.as_str()).collect();
-        out.retain(|(id, _)| !hidden.contains(id.as_str()));
-        out.extend(virtuals);
+        out.retain(|m| !hidden.contains(m.id.as_str()));
+        out.extend(virtuals.into_iter().map(|(id, name)| ListedModel {
+            id,
+            name,
+            rank: 0,
+            label: None,
+        }));
     }
 
+    // 稳定排序：同 rank 的条目保持目录顺序
+    out.sort_by_key(|m| m.rank);
     out
 }
 
@@ -1647,6 +1686,8 @@ mod tests {
             available_model_ids: None,
             client_id: None,
             scopes: None,
+            dpop_key: None,
+            dpop_nonce: None,
         };
         crate::core::auth::write_oauth_credential("openai", &cred).unwrap();
         assert!(
@@ -1679,6 +1720,8 @@ mod tests {
             available_model_ids: Some(vec!["never-exists-model".to_string()]),
             client_id: None,
             scopes: None,
+            dpop_key: None,
+            dpop_nonce: None,
         };
         crate::core::auth::write_oauth_credential("github-copilot", &cred).unwrap();
         let filtered = list_models("github-copilot");
@@ -1696,6 +1739,8 @@ mod tests {
             available_model_ids: Some(vec![first_id.clone()]),
             client_id: None,
             scopes: None,
+            dpop_key: None,
+            dpop_nonce: None,
         };
         crate::core::auth::write_oauth_credential("github-copilot", &cred2).unwrap();
         let filtered2 = list_models("github-copilot");

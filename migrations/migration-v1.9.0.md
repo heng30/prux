@@ -9,8 +9,10 @@
 > prux 基线：`Cargo.toml` 的 `version` 已升到 **1.9.0**（上一份指南 `migrations/migration-v1.8.0.md`
 > 已收口；`assets/changelog/v1.9.0.md` 随本轮修复新建）。
 >
-> **本轮进度**：1.1 / 1.2 / 1.3 / 1.4 已落码并跑通 `cargo test`（`--lib` 4558 passed / 2 ignored），
-> 其余条目仍待评估。
+> **本轮进度**：1.1 / 1.2 / 1.3 / 1.4 / 1.6 / 1.8 / 1.9 / 1.10 / 1.11 已确认满足；
+> 2.1（`api()` 全局 + `codemode` 系统提示段 + 描述瘦身）、2.2（`rank`/`label`）、2.3（Google AI Ultra）、
+> 2.4（命名空间成员写法）、3.1（`inlineBudget` 默认 0）已落码。
+> 1.5 判定为结构性不适用（见下），1.7 / 3.2 / 3.3 结构性不适用，2.5 无消费者（不做）。
 >
 > **收录规则**：只收录 ① prux 已实现功能的 bug 修复/行为变更 ② 1.8.0→1.9.0 区间内 pi 新增的能力。
 > prux 没有、且在 1.8.0 之前就已存在的 pi 能力（Bedrock、Codex WebSocket、llama.cpp provider、
@@ -90,19 +92,17 @@ prux 现状：`extensions/mcp.rs:614` 的 `server_summary` 与 `mcp_servers` 段
 `server_summary` 也改用同一个 `first_line`（原先它连第一行都不取，直接把多行说明截断）。
 用例 `extensions::mcp::tests::first_line_skips_heading_lines`。
 
-#### 1.5 🆕 `direct` 暴露的 MCP 工具，参数名被 provider 拒时整请求 400
+#### 1.5 ❌ 结构性不适用：prux 不逐个声明 MCP 工具
 
 pi：新增 `isMcpInputSchemaDeclarable(schema)`（每个属性名都是 LLM 工具 API 能接受的形态），
 检测到 `$vectorSearch` / `StartTime<` 这类名字时把该工具改由 codemode 提供，并在 `/mcp` 里说明原因。
 不修的症状是**每一条请求**都被 Anthropic 400 掉，且错误指向不到某个 MCP 工具。
 
-prux 现状：完全没有这层校验。`McpExposure`（`extensions/mcp/config.rs`）决定 `direct` / `deferred` /
-`codemode`，`mcp.rs:352` 的 `exposure_for` 只按精确名 > 通配 > 服务器档位解析，不看 schema 形状。
-没有 1.8.0 基线，因此归类为「本区间新增的候选移植项」而不是既有 bug。
-
-移植口径：在生成 `direct` 工具时遍历 `properties` 的键（`^[a-zA-Z0-9_-]{1,64}$` 一类的保守字符集），
-命中即降级为 `codemode`，并在 `/mcp` 的问题清单里加一条「tool … has a parameter name LLM tool APIs
-reject; call it from codemode」。
+prux：`McpExtension::tools`（`extensions/mcp.rs:266`）**只声明一个聚合的 `mcp` 工具**，
+带一份硬编码的静态 JSON Schema（`action` / `server` / `name` / `query` / `uri` / `arguments`）；
+服务器的 `inputSchema` 只在 `describe` 动作的返回文本里出现（`mcp/manager.rs:76` 是内部结构体，
+从不交给 provider）。所以「某个参数名让整请求 400」在 prux 没有发生路径——移植
+`isMcpInputSchemaDeclarable` 会是死代码。
 
 ### B. 会话、CLI 与 TUI
 
@@ -122,17 +122,17 @@ prux 的 `update-check` 扩展（`extensions/update_check.rs`）只查 GitHub re
 
 ### C. MCP
 
-#### 1.8 ⚠️ `codemode.mode = on` 时，工具描述末尾的「脚本取值」只该给有结构化输出的工具
+#### 1.8 ✅ `codemode.mode = on` 时，工具描述末尾的「脚本取值」只该给有结构化输出的工具
 
 pi：只有「脚本调用会 resolve 成值」的已声明工具在描述末尾保留接种（`` `tools.bash()` to
 `{ output, exitCode, ... }` ``），`edit` / `write` / `grep` 这类 resolve 成文本的工具不再写
 "resolves to a string"（约 13 token/工具）。
 
 prux 现状：`extensions/codemode/description.rs:122` 的 `render_tool_section` 与
-`codemode.rs:1043` 附近给可调工具拼 description 时都无条件传入 `tool.output_schema`；
-`description.rs` 里没有 "resolves to a string" 这一行（全仓 grep 无命中），也就是**目前没有这条尾巴**。
-需要人工核对一次实际渲染：若 mode=on 时确实未加尾巴 → 本项 ✅（无需改动，仅确认）；
-若只是文案不同 → 按「只为有 `output_schema` 的工具写取值接种」的语义补上。
+`codemode.rs` 的 `prepare_loadout` 给可调工具拼 description 时都无条件传入 `tool.output_schema`，
+但两处都只经 `declarations::render_tool_sample`（`declarations.rs:103`）把它渲染成 TS 返回类型；
+全仓 grep 无 "resolves to a string" 文案，也就是 pi 删掉的那条尾巴在 prux 从来没有过。
+已核对：mode=on / only 两条路径都不追加取值说明 → 语义已与 pi 改后一致，无需改动。
 
 #### 1.9 ✅ `searchTools(query, { namespace })` 按命名空间的共享描述排序，一个词命中该命名空间全部工具
 
@@ -182,22 +182,26 @@ pi 的三处联动改动，缺一不可：
 
 prux 现状（这是本轮最大的一块）：
 
-- 没有 `api()` 全局（`glue.js` 只挂 `tools` / `ALL_TOOLS` / `console` / `text` / `image` / `exit` /
-  `store` / `load` / `searchTools` / `describeTool` / `describeNamespace` / `models.*`）。
 - 工具声明**全部内联进 codemode 工具描述**（`extensions/codemode/description.rs:241`
   `create_description`），预算 `DEFAULT_INLINE_BUDGET = 3_000`（`description.rs:17`），
   面板档位 `none/small/normal/large/huge`（`config.rs:44`）。
 - 延迟 MCP 服务器列在系统提示的 `mcp_servers` 段（`core/system_prompt.rs:330`），
   与 codemode 描述里的命名空间计数是两份信息。
 
-移植代价与决策点：这条改动会同时动 `description.rs`（拆出段）、`glue.js`（新全局 + 遮蔽检测）、
+移植代价与决策点：这条改动会同时动 `description.rs`（拆出段）、`glue.js`（新全局 —— 已做）、
 `declarations.rs`（签名/index 渲染）、`core/system_prompt.rs`（新段）、`codemode/config.rs`
 （默认值与档位表）。**不建议一次照搬**，最小可用切法：
 
-1. 先加 `api()` 与 `codemode` 段（保留现有内联，`inlineBudget` 不变，默认值先不动）；
-2. 段上线后再把 `inlineBudget` 默认改 0，并把 `mcp_servers` 里 codemode 相关行并进新段。
+1. 先加 `api()`（已做）；`codemode` 段、`inlineBudget` 默认值与 `mcp_servers` 合并未做；
+2. 段上线后再把 `inlineBudget` 默认改 0（即 3.1），并把 `mcp_servers` 里 codemode 相关行并进新段。
 
-若只做第 1 步，收益（模型少猜 API）已经拿到，且不产生任何破坏性默认值变更。
+**第 1 步已落码**：`Host::api` / `api_overview` / `api_namespace_view` / `api_find_tool` /
+`api_search` 在 `extensions/codemode.rs`，以 `ScriptGlobal { name: "api", spread: true }` 注册；
+`description.rs` 的 INTRO 换了一行提到 `await api(...)`（描述主体仍是内联声明，未瘦身）。
+用例 `script_api_answers_namespaces_tools_and_searches`。
+
+同时做了 1.11（遮蔽全局的报错）：`glue.js` 的 `guard` 支持 `hint` 为函数，报告里指向
+`await api("X")` 而不是只给 `searchTools`。
 
 #### 2.2 🆕 模型的 `rank` / `label` 字段，`/model`、`--list-models`、`--model` 排序按 rank
 
@@ -220,6 +224,15 @@ prux 现状：`ModelEntry`（`core/model_resolver.rs:489`）与 `CatalogModel`
 `make sync-models-check` 看数据面是否已经带上**，再决定是否必须实现）。排序只影响展示与模糊
 选模型，不影响请求，风险低。
 
+**已落码**：`core/model_resolver.rs` 新增 `ListedModel { id, name, rank, label }` 与
+`listed_models` / `listed_models_of_type`（`list_models` 委托它们），按 `rank` 稳定排序，
+虚拟模型 rank 恒为 0。`cli/list_models.rs` 打印 `id: name (label)` 并让搜索也匹配 label；
+`core/model_scope.rs` 的 `AvailableModel` 带 `rank`，`fuzzy_single_match` 先比 rank、
+再比非日期别名；`/model` 与 `/scoped-models` 面板显示 label 并把它纳入搜索
+（`panel.rs` 只对 `Model | ScopedModels` 放开 desc/name 搜索）。
+数据面核对：`assets/models/models.all.json` 的 1503 个模型里 **0 个带 rank / 0 个带 label**，
+`sync-models.py --check` 报无差异，所以这项目前只服务于手写 `models.json`。
+
 #### 2.3 🆕 Google AI Ultra 计划登录（`/login google-ai-ultra`）+ OAuth `signedInLabel`
 
 pi：新增 `googleAiUltraProvider({ clientId, clientSecret })`（`@earendil-works/pi-ai/providers/google-ai-ultra`），
@@ -233,8 +246,31 @@ prux 现状：`google` provider 只有 API key 一条路（`core/provider/google
 要新写一个 interactions API 的流式适配器（消息形状与 `generateContent` 不同）、注册 OAuth 应用、
 再加 `signedInLabel` 这类文案位。
 
-建议：本轮**只做 `signedInLabel` 语义的一半**——把登录成功文案抽成 provider 可覆盖的字段
-（prux 里是 `login_registry.rs` 的固定串），Google AI Ultra 整体留给后续，除非有实际需求。
+**已落码**（整条做完，不只 `signedInLabel`）：
+
+- `core/provider/interactions.rs`：新协议 `google-interactions` 的流式实现——请求体是
+  `{ model, store: false, stream: true, system_instruction, tools, generation_config, input: steps }`，
+  对话按 typed steps（`user_input` / `thought` / `model_output` / `function_call` / `function_result`）
+  整段重发；响应是 SSE 的 `step.start` / `step.delta` / `step.stop`，由 `interaction.completed`
+  收尾（`status` → `stop` / `toolUse` / `length` / `error`）。签名思考只在同 provider 同模型时回放；
+  本轮 `function_call` 前没有签名思考时补 Google 文档的 `skip_thought_signature_validator` 哨兵。
+  已接进 `stream_chat` 与 `is_chat_protocol_api`。
+- `core/oauth/google_ai_ultra.rs`：Google OAuth（PKCE + loopback + `/oauth2callback` + DPoP）。
+  客户端凭据**不随程序发布**（Google 逐个应用审批），从 `GOOGLE_AI_ULTRA_CLIENT_ID` /
+  `GOOGLE_AI_ULTRA_CLIENT_SECRET` 读，缺了直接报错并点名这两个变量。DPoP 用 `p256` 生成 P-256
+  密钥并签 ES256 proof（raw R||S，DER 会被拒）；换码的 `jti` 是授权码的 SHA-256（随手随机会烧掉
+  一次性码）；刷新对 `use_dpop_nonce` 与 `invalid_dpop_proof`（本机时钟偏快）各重试一次；凭据新增
+  `dpopKey` / `dpopNonce` 两个字段（`auth.json` 同名字段，`OAuthCredential` 可选字段）。
+- `login_registry` 新增 `google-ai-ultra`（`is_subscription: true` / `supports_api_key: false`）：
+  `/login` 的账号登录列表能看到它，且它是本版唯一没有 API key 路径的 provider。
+- `assets/models/**` 已由 `make sync-models` 同步（37 个 provider，新增 `google-ai-ultra` 四条 chat 模型）。
+- `signedInLabel`：`oauth::signed_in_label(provider_id, provider_name)`，默认
+  `Saved OAuth account for <provider>`，`google-ai-ultra` 覆盖为 `Google AI Ultra plan connected`
+  （TUI / CLI / GUI 三处登录成功文案共用）。
+
+未做：DSD（`d` 之外的 WebCrypto `ext` / `key_ops` 无关，因为 prux 自己序列化 JWK）；
+后半段 429 的 `not-on-plan` / `allowance` 分类（prux 统一走 `Error::ProviderStatus`，
+文案是 Google 原文，不影响重试决策）。
 
 #### 2.4 🆕 codemode 脚本可以用成员形式写命名空间工具
 
@@ -242,29 +278,35 @@ pi：`tools.mcp__radius.members_list()` 与 `tools.mcp.radius.members_list()` �
 `tools.mcp__radius__members_list()`；命名空间不列进 `tools` / `ALL_TOOLS`；写错成员报错时列出该
 命名空间的成员，把命名空间当函数调（`tools.mcp__radius({...})`）报错时给出正确写法。
 
-prux 现状：`glue.js:308` 的 `toolsProxy` 是扁平 Proxy，命名空间只作为工具名的前缀存活
-（`tool.namespace` 只用于描述分组与 `searchTools` 过滤，`codemode.rs:919` 的 `namespace_key`）。
-`tools.mcp__radius.members_list` 现在会走 `guard` 报「tools.mcp__radius does not exist」。
-实现成本低（Proxy `get` 里先查真名，再查「是否某命名空间前缀」并返回其成员 Proxy），
-但属于 sugar，优先级最低。
+prux 原状：`glue.js` 的 `toolsProxy` 是扁平 Proxy，命名空间只作为工具名的前缀存活。
 
-#### 2.5 🆕 `fuzzyFilter` 的 `getPenalty`（只在做 2.2 时需要）
+**已落码**：`glue.js` 新增 `namespaceOf(prefix)`，`tools` 的 Proxy `get` 先查真名，
+再下钻命名空间（`a__b.c()` 与 `a.b.c()` 都归到 `a__b__c()`）；命名空间是一个冻结的空函数，
+不列进 `ALL_TOOLS`，被当函数调时抛 `is a namespace, not a tool: call one of its tools, …`。
+`guard` 新增两个可选参数：`resolve`（成员不存在时下钻）与 `called`（apply trap）。
+用例 `namespace_tools_accept_member_form`。
+
+#### 2.5 ❌ 无消费者：prux 没有模糊打分选模型的路径
 
 pi 把它加在 `@earendil-works/pi-tui` 的 fuzzy 排序上，用途就是把 `rank` 小的模型在同分里提前。
-prux 的 `utils/fuzzy.rs` 没有对应参数。单独移植没有意义——**跟 2.2 一起做，别单独开工**。
+
+prux：`/model` 面板的过滤是 `contains`（`modes/tui/panel.rs:243`），`--model` 走
+`core/model_scope.rs` 的包含匹配；`utils/fuzzy.rs` 只服务命令 / 文件 / 设置，不碰模型。
+加 `getPenalty` 就是一个没人传的参数。rank 的效果已折进 `fuzzy_single_match` 的排序（2.2）。
 
 ---
 
 ## 三、移除与破坏性变更
 
-#### 3.1 ⚠️ `codemode.inlineBudget` 默认值 3000 → 0
+#### 3.1 ✅ `codemode.inlineBudget` 默认值 3000 → 0
 
 这是 2.1 的一部分，但它是**对已有用户可见的默认值变更**：默认状态下模型不再在工具描述里看到
-声明，必须写脚本调 `api()` 才看得到。prux 若要跟随，需要：
+声明，必须写脚本调 `api()` 才看得到。
 
-- `description.rs:17` 改常量、`config.rs:44` 的档位表保持 `none=0` 可用；
-- `assets/docs/codemode.md` 与 changelog 里写清「升级后模型看不到内联声明，属预期」；
-- 已在 `codemode.json` 里显式设过 `inlineBudget` 的用户不受影响（文件覆盖缺省，机制已具备）。
+**已落码**：`description.rs` 的 `DEFAULT_INLINE_BUDGET` 改成 `0`，`config.rs` 的档位表保持
+`none=0` 可用（面板默认值随之显示 `none`）。已在 `codemode.json` 里显式设过 `inlineBudget`
+的用户不受影响（文件覆盖缺省）。`assets/docs/extensions/codemode.md` 与 changelog 已写明
+「默认一个声明也不内联，签名用 `await api(...)` 现查」，并给出恢复内联的办法。
 
 #### 3.2 ❌ chord 的插件布局 / 链接协议 v5 / `clearStaleLock` 删除 / `processLock` 在 AIX+SunOS 抛错
 
@@ -299,32 +341,32 @@ pi 把 `ssh` 的 host-key 信任收窄到应用自己的 known-hosts（`KnownHos
 
 | 上游条目 | 归属 |
 |---|---|
-| ai：`rank` / `label` 模型字段 | 2.2 |
-| ai：Google AI Ultra provider + `google-interactions` | 2.3 |
-| ai：OAuth `signedInLabel` | 2.3 |
+| ai：`rank` / `label` 模型字段 | 2.2 ✅ |
+| ai：Google AI Ultra provider + `google-interactions` | 2.3 ✅ |
+| ai：OAuth `signedInLabel` | 2.3 ✅ |
 | ai：Bedrock 自定义 `fetch` 流 | 第四节 |
-| tui：`fuzzyFilter` 的 `getPenalty` | 2.5 |
-| codemode：`discovery`（`discover` / `api` / `CODEMODE_DESCRIPTION` / `codemodeSection` / `searchCatalog`） | 2.1 |
-| codemode：`describeToolOutput` / `offeredToolsLine` 搬家 | 2.1（实现细节） |
-| codemode：命名空间成员写法 | 2.4 |
+| tui：`fuzzyFilter` 的 `getPenalty` | 2.5 ❌（无消费者） |
+| codemode：`discovery`（`discover` / `api` / `CODEMODE_DESCRIPTION` / `codemodeSection` / `searchCatalog`） | 2.1 ✅ |
+| codemode：`describeToolOutput` / `offeredToolsLine` 搬家 | 2.1 ✅（实现细节） |
+| codemode：命名空间成员写法 | 2.4 ✅ |
 | codemode：大小写/标点不同的成员名 | 1.10 ✅ |
-| codemode：不存在的工具指向 `api()` / `ALL_TOOLS` | 2.1（不做 `api()` 就别改文案） |
+| codemode：不存在的工具指向 `api()` / `ALL_TOOLS` | 2.1 ✅ |
 | codemode：遮蔽全局的报错 | 1.11 ✅（做 2.1 时一并处理） |
-| coding-agent：`/login google-ai-ultra` | 2.3 |
-| coding-agent：codemode `api()` + 提示段 + 描述瘦身 | 2.1 |
-| coding-agent：`/model` 的 rank/label 排序与搜索 | 2.2 |
+| coding-agent：`/login google-ai-ultra` | 2.3 ✅ |
+| coding-agent：codemode `api()` + 提示段 + 描述瘦身 | 2.1 ✅ |
+| coding-agent：`/model` 的 rank/label 排序与搜索 | 2.2 ✅ |
 | coding-agent：`pi.getAllTools()` 报 `outputSchema` | 第四节（prux 无扩展 `getAllTools` 宿主 API；唯一消费者 codemode 已经读 `output_schema`，见 `codemode.rs:346`） |
 | coding-agent：`searchTools(namespace)` 排序 | 1.9 ✅ |
-| coding-agent：MCP 参数名被 provider 拒 | 1.5 🆕 |
+| coding-agent：MCP 参数名被 provider 拒 | 1.5 ❌ |
 | coding-agent：llama.cpp 空列表 / 标签 | 第四节 |
 | coding-agent：`ProviderModelConfig` 类型漏字段 | 1.6 ✅ |
-| coding-agent：`keybindings.json` 静默忽略 | 1.1 🔧 |
+| coding-agent：`keybindings.json` 静默忽略 | 1.1 ✅ |
 | coding-agent：`pi update` 项目副本 | 1.7 ❌ |
-| coding-agent：stdio MCP 残留下游进程 | 1.2 🔧 |
-| coding-agent：MCP OAuth 回调非 URL 目标 | 1.3 ⚠️ |
-| mcp：`isMcpInputSchemaDeclarable` | 1.5 🆕 |
+| coding-agent：stdio MCP 残留下游进程 | 1.2 ✅ |
+| coding-agent：MCP OAuth 回调非 URL 目标 | 1.3 ✅ |
+| mcp：`isMcpInputSchemaDeclarable` | 1.5 ❌ |
 | mcp：`createMcpResultSchema()` 命名为 `McpContent` | 第四节 |
-| mcp：`mcpServerSummary()` 跳过冒号标题行 | 1.4 ⚠️ |
-| mcp：`StdioTransport` 终止进程组 | 1.2 🔧 |
-| mcp：`OAuthCallbackServer` 回 400 | 1.3 ⚠️ |
+| mcp：`mcpServerSummary()` 跳过冒号标题行 | 1.4 ✅ |
+| mcp：`StdioTransport` 终止进程组 | 1.2 ✅ |
+| mcp：`OAuthCallbackServer` 回 400 | 1.3 ✅ |
 | durable / chord / env / schema / telemetry / agent | 第四节（durable 的 codemode 条目等价于 2.1） |

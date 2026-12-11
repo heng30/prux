@@ -106,6 +106,14 @@ pub const LOGIN_PROVIDERS: &[LoginProviderInfo] = &[
         supports_api_key: true,
     },
     LoginProviderInfo {
+        id: "google-ai-ultra",
+        name: "Google AI Ultra",
+        base_url: "https://generativelanguage.googleapis.com/v1beta",
+        // 走 Google OAuth（应用自己的 Desktop app 客户端），但不随程序发布客户端凭据
+        is_subscription: true,
+        supports_api_key: false,
+    },
+    LoginProviderInfo {
         id: "groq",
         name: "Groq",
         base_url: "https://api.groq.com/openai/v1",
@@ -325,7 +333,7 @@ mod tests {
 
     #[test]
     fn registry_exposes_providers() {
-        assert_eq!(LOGIN_PROVIDERS.len(), 36);
+        assert_eq!(LOGIN_PROVIDERS.len(), 37);
         assert_eq!(provider_name("deepseek"), "DeepSeek");
         assert_eq!(provider_name("opencode"), "OpenCode Zen");
         assert_eq!(provider_name("opencode-go"), "OpenCode Go");
@@ -334,6 +342,7 @@ mod tests {
         // 新增 provider 均有展示名
         assert_eq!(provider_name("openai"), "OpenAI");
         assert_eq!(provider_name("google"), "Google");
+        assert_eq!(provider_name("google-ai-ultra"), "Google AI Ultra");
         assert_eq!(provider_name("groq"), "Groq");
         assert_eq!(provider_name("openrouter"), "OpenRouter");
         assert_eq!(provider_name("xai"), "xAI");
@@ -348,6 +357,7 @@ mod tests {
         let expected = [
             "anthropic",
             "github-copilot",
+            "google-ai-ultra",
             "kimi-coding",
             "openai",
             "openrouter",
@@ -366,13 +376,27 @@ mod tests {
         }
     }
 
+    /// 每个 provider 至少要有一条可用的登录路径，且不支持 API key 的必须能 OAuth 登录。
+    ///
+    /// `google-ai-ultra` 是唯一的例外：它的密钥由 Google 按应用审批的 OAuth 客户端签发，
+    /// 没有可填的 API key，所以只能走账号登录。
     #[test]
-    fn all_registry_providers_support_api_key() {
-        // openai 同时支持 API key 与 ChatGPT 订阅（OAuth）
-        assert_eq!(api_key_provider_ids().len(), LOGIN_PROVIDERS.len());
+    fn every_provider_supports_some_login_path() {
         for p in LOGIN_PROVIDERS {
-            assert!(p.supports_api_key, "{} 应支持 API key", p.id);
+            assert!(
+                p.supports_api_key || p.is_subscription,
+                "{} 既不支持 API key 也没有 OAuth 登录",
+                p.id
+            );
         }
+        // 本版唯一不支持 API key 的是 google-ai-ultra
+        let no_api_key: Vec<&str> = LOGIN_PROVIDERS
+            .iter()
+            .filter(|p| !p.supports_api_key)
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(no_api_key, vec!["google-ai-ultra"]);
+        assert_eq!(api_key_provider_ids().len(), LOGIN_PROVIDERS.len() - 1);
     }
 
     #[test]

@@ -1810,7 +1810,8 @@ impl GuiApp {
             Ok(()) => {
                 let name = core::login_registry::provider_name(&provider);
                 self.transcript.push_note(Note::Info(format!(
-                    "Saved OAuth account for {name}. Credentials saved to {}",
+                    "{}. Credentials saved to {}",
+                    core::oauth::signed_in_label(&provider, &name),
                     core::auth::auth_path().display()
                 )));
                 _ = self.cmd_tx.send(AgentCommand::ApplyKey {

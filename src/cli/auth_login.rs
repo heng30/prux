@@ -145,8 +145,8 @@ fn save_credential(provider: &str, cred: oauth::OAuthCredential) -> i32 {
     match write_oauth_credential(provider, &cred) {
         Ok(()) => {
             println!(
-                "Saved OAuth account for {} to {}.",
-                provider_name(provider),
+                "{}. Credentials saved to {}.",
+                oauth::signed_in_label(provider, &provider_name(provider)),
                 auth_path().display()
             );
             0
@@ -265,7 +265,7 @@ async fn authorize_flow(login: &mut oauth::OAuthLogin, no_browser: bool) -> i32 
     let copy_code = login.is_copy_code();
     let url = login.auth_url();
     let label = oauth::authorization_input_label(&login.provider_id, copy_code);
-    let redirect_uri = login.redirect_uri_override().map(str::to_string);
+    let redirect_uri = login.redirect_uri_override();
 
     println!(
         "{}",

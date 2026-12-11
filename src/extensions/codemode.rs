@@ -40,7 +40,7 @@ use futures_util::future::BoxFuture;
 use sandbox::{SandboxRequest, ScriptError, ScriptGlobal, ScriptHost, ScriptOutput, ScriptTool};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex as StdMutex},
     time::Instant,
 };
@@ -63,6 +63,22 @@ const MODEL_CALL_ERROR_PREVIEW_CHARS: usize = 500;
 
 /// `models.*` 记录里参数描述文本的字符上限
 const MODEL_CALL_ARG_PREVIEW_CHARS: usize = 200;
+
+/// `api()` 搜索的默认命中数
+const API_SEARCH_LIMIT: usize = 6;
+
+/// 搜索结果里前几条给完整签名，其余一行一条
+const API_FULL_HITS: usize = 2;
+
+/// 命名空间签名总长超过这个字符数时改列工具名索引
+const API_NAMESPACE_BUDGET: usize = 6_000;
+
+/// `api()` 按成员名找工具时最多列出的候选数
+const API_MAX_NAME_MATCHES: usize = 5;
+
+/// `api({ ... })` 既没给 `query` 也没给 `namespace` 时的提示
+const API_ARGUMENT_HINT: &str =
+    "// api() takes tool and namespace names, { query, namespace?, limit? } and { namespace }";
 
 /// `models.classify` 全局名（调用记录与错误文案共用）
 const MODELS_CLASSIFY: &str = "models.classify";
@@ -183,12 +199,13 @@ impl Extension for Codemode {
             &is_direct,
             &deferred,
             cfg.mode(),
-            Some(cfg.inline_budget()),
+            cfg.inline_budget(),
         );
 
         ToolLoadoutChanges {
             descriptions: changes.descriptions.into_iter().collect(),
             hidden_declarations: changes.hidden_declarations,
+            sections: changes.sections,
         }
     }
 
@@ -285,7 +302,7 @@ fn command_codemode(host: &mut dyn CommandHost, raw: &str) -> bool {
 fn tool_definition() -> ExtensionTool {
     let mut tool = ExtensionTool::simple(
         TOOL_NAME,
-        &description::create_description(&[], &HashSet::new(), None),
+        &description::create_description(),
         json!({
             "type": "object",
             "properties": {
@@ -455,6 +472,206 @@ impl Host {
             }),
             None => Value::Null,
         })
+    }
+
+    /// `api(...)`：发现接口。无参给概览；每个实参依序是一个命名空间名、一个工具名，
+    /// 或 `{ query, namespace?, limit? }`（搜索）。返回紧凑 TypeScript。
+    fn api(&self, args: &[Value]) -> Result<Value, String> {
+        if args.is_empty() {
+            return Ok(Value::String(self.api_overview()));
+        }
+
+        let mut blocks: Vec<String> = Vec::new();
+        for arg in args {
+            if let Some(object) = arg.as_object() {
+                let query = object
+                    .get("query")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let namespace = object.get("namespace").and_then(|v| v.as_str());
+                let limit = object
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .filter(|n| *n > 0)
+                    .map(|n| n as usize)
+                    .unwrap_or(API_SEARCH_LIMIT);
+                if !query.is_empty() {
+                    blocks.push(self.api_search(&query, namespace, limit));
+                } else if let Some(namespace) = namespace {
+                    blocks.push(match self.api_namespace_view(namespace) {
+                        Some(view) => view,
+                        None => format!("// no namespace named \"{namespace}\""),
+                    });
+                } else {
+                    blocks.push(API_ARGUMENT_HINT.to_string());
+                }
+                continue;
+            }
+
+            let name = value_text(arg);
+            // 先当命名空间，再当工具，都不是就搜索
+            let namespace = self.api_namespace_view(&name);
+            if let Some(block) = namespace {
+                blocks.push(block);
+                continue;
+            }
+            if let Some(tool) = self.api_find_tool(&name) {
+                blocks.push(
+                    self.samples
+                        .get(&tool.name)
+                        .cloned()
+                        .unwrap_or_else(|| api_signature(tool)),
+                );
+                continue;
+            }
+            blocks.push(format!(
+                "// no namespace or tool named \"{name}\"; searching instead"
+            ));
+            blocks.push(self.api_search(&name, None, API_SEARCH_LIMIT));
+        }
+
+        Ok(Value::String(blocks.join("\n\n")))
+    }
+
+    /// `api()` 无参时的概览：命名空间一行一个（含工具数），无命名空间的工具列名字。
+    fn api_overview(&self) -> String {
+        let mut groups: BTreeMap<Option<String>, Vec<String>> = BTreeMap::new();
+        for tool in self.tools.values() {
+            groups
+                .entry(tool.namespace.clone())
+                .or_default()
+                .push(declarations::to_codemode_identifier(&tool.name));
+        }
+
+        let mut lines = vec![format!(
+            "// {} tools. api(\"<namespace>\") shows one, api(\"<tool>\") its documentation, api({{ query: \"...\" }}) searches.",
+            self.tools.len()
+        )];
+        for (namespace, mut names) in groups {
+            names.sort();
+            match namespace {
+                Some(namespace) => lines.push(format!(
+                    "// {namespace} — {} tools: {}",
+                    names.len(),
+                    names.join(", ")
+                )),
+                None => lines.push(format!("// no namespace: {}", names.join(", "))),
+            }
+        }
+        lines.join("\n")
+    }
+
+    /// `api("<namespace>")`：该命名空间下每个工具的一行签名；命名空间不存在时 `None`。
+    fn api_namespace_view(&self, name: &str) -> Option<String> {
+        let key = namespace_key(name);
+        let mut members: Vec<&ExtensionTool> = self
+            .tools
+            .values()
+            .filter(|tool| {
+                tool.namespace
+                    .as_deref()
+                    .is_some_and(|own| namespace_key(own) == key)
+            })
+            .collect();
+        if members.is_empty() {
+            return None;
+        }
+
+        members.sort_by_key(|tool| declarations::to_codemode_identifier(&tool.name));
+        let namespace = members[0].namespace.clone().unwrap_or_default();
+        let signatures: Vec<String> = members.iter().map(|tool| api_signature(tool)).collect();
+        let body = signatures.join("\n");
+        Some(if body.chars().count() <= API_NAMESPACE_BUDGET {
+            format!("// {namespace}: {} tools\n{body}", members.len())
+        } else {
+            // 太大：只列工具名，让模型挑一个再 api("<name>") 取签名
+            let names: Vec<String> = members
+                .iter()
+                .map(|tool| declarations::to_codemode_identifier(&tool.name))
+                .collect();
+            format!(
+                "// {namespace}: {} tools, too many to show whole. api(\"<name>\") for one:\n// {}",
+                members.len(),
+                names.join(", ")
+            )
+        })
+    }
+
+    /// `api("<tool>")` 的工具查找：真名 / 脚本标识符 / 命名空间前缀 / 成员名后缀。
+    fn api_find_tool(&self, name: &str) -> Option<&ExtensionTool> {
+        let wanted = declarations::to_codemode_identifier(name);
+        let exact = |tool: &&ExtensionTool| {
+            tool.name == name || declarations::to_codemode_identifier(&tool.name) == wanted
+        };
+        if let Some(tool) = self.tools.values().find(exact) {
+            return Some(tool);
+        }
+
+        // `<namespace>__<member>` 与裸成员名（`get_me` → `mcp__github__get_me`）
+        let mut tail: Vec<&ExtensionTool> = self
+            .tools
+            .values()
+            .filter(|tool| {
+                let id = declarations::to_codemode_identifier(&tool.name);
+                id.ends_with(&format!("__{wanted}"))
+                    || tool.namespace.as_deref().is_some_and(|own| {
+                        id == format!("{}__{wanted}", declarations::to_codemode_identifier(own))
+                    })
+            })
+            .collect();
+        tail.sort_by_key(|tool| declarations::to_codemode_identifier(&tool.name));
+        tail.truncate(API_MAX_NAME_MATCHES);
+        tail.into_iter().next()
+    }
+
+    /// `api({ query, namespace?, limit? })`：检索可调工具，前几条给签名，其余一行一条。
+    fn api_search(&self, query: &str, namespace: Option<&str>, limit: usize) -> String {
+        let within = namespace.map(namespace_key);
+        let documents: Vec<_> = self
+            .tools
+            .values()
+            .filter(|tool| {
+                within.as_ref().is_none_or(|key| {
+                    tool.namespace
+                        .as_deref()
+                        .is_some_and(|own| namespace_key(own) == *key)
+                })
+            })
+            .map(tool_search::tool_document)
+            .collect();
+
+        let matches = tool_search::rank(query, &documents, limit);
+        if matches.is_empty() {
+            return match namespace {
+                Some(namespace) => format!("// nothing matches \"{query}\" in {namespace}"),
+                None => format!("// nothing matches \"{query}\""),
+            };
+        }
+
+        let mut lines = vec![match namespace {
+            Some(namespace) => format!("// best matches for \"{query}\" in {namespace}"),
+            None => format!("// best matches for \"{query}\""),
+        }];
+        for (index, (name, _)) in matches.iter().enumerate() {
+            let Some(tool) = self.tools.values().find(|tool| &tool.name == name) else {
+                continue;
+            };
+            if index < API_FULL_HITS {
+                lines.push(api_signature(tool));
+            } else {
+                lines.push(format!(
+                    "{} — {}",
+                    declarations::to_codemode_identifier(&tool.name),
+                    first_sentence(&tool.description)
+                ));
+            }
+        }
+        if matches.len() > API_FULL_HITS {
+            lines.push("// full signatures: api(\"<name>\")".to_string());
+        }
+        lines.join("\n")
     }
 
     /// 本次 `codemode` 调用自身的 id（`models.classify` 记录的 id 前缀）。
@@ -913,6 +1130,42 @@ fn catalog_models(kind: ModelType, provider: Option<String>, available_only: boo
     out
 }
 
+/// `api()` 里一个工具的一行签名：描述首句作注释 + `tools.<id>(args: T): Promise<R>;`。
+fn api_signature(tool: &ExtensionTool) -> String {
+    let signature = format!(
+        "tools.{}",
+        declarations::render_tool_signature(
+            &tool.name,
+            Some(&tool.parameters),
+            tool.output_schema.as_ref()
+        )
+    );
+    let summary = first_sentence(&tool.description);
+    if summary.is_empty() {
+        signature
+    } else {
+        format!("// {summary}\n{signature}")
+    }
+}
+
+/// 描述的首句：到第一个句点为止（句点紧跟非空白时不收，避免截断 `e.g.`），否则取第一行。
+fn first_sentence(text: &str) -> String {
+    let text = text.trim();
+    let line = text.lines().next().unwrap_or_default().trim();
+    let mut end = line.len();
+    for (index, ch) in line.char_indices() {
+        if ch != '.' {
+            continue;
+        }
+        let rest = &line[index + 1..];
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+            end = index + 1;
+            break;
+        }
+    }
+    line[..end].trim().to_string()
+}
+
 /// 命名空间比较用的归一形式：去掉 `mcp__` / `mcp_` 前缀，并把 `-` 视作 `_`。
 ///
 /// 于是 `mcp__dev-radius` / `mcp__dev_radius` / `dev-radius` / `dev_radius` 指向同一个命名空间。
@@ -1009,6 +1262,7 @@ impl ScriptHost for Host {
             "models.getModelsOfType" => self.models_of_type(&args, false),
             "models.getAvailableOfType" => self.models_of_type(&args, true),
             "models.getModelOfType" => self.model_of_type(&args),
+            "api" => self.api(&args),
             "searchTools" => self.search_tools(&args),
             "describeTool" => self.describe_tool(&args),
             "describeNamespace" => self.describe_namespace(&args),
@@ -1061,6 +1315,10 @@ async fn run_script(code: &str, ctx: ToolExecCtx) -> std::result::Result<ToolRes
         code: parsed.code,
         tools: script_tools,
         globals: vec![
+            ScriptGlobal {
+                name: "api".to_string(),
+                spread: true,
+            },
             ScriptGlobal {
                 name: "searchTools".to_string(),
                 spread: true,
@@ -1507,7 +1765,7 @@ mod tests {
         assert!(!command_codemode(&mut st, "codemode show"));
         let text = drain_notify_text();
         assert!(text.contains("mode:          on"), "got: {text}");
-        assert!(text.contains("inlineBudget:  3000"), "got: {text}");
+        assert!(text.contains("inlineBudget:  0"), "got: {text}");
         assert!(text.contains("codemode.json"), "got: {text}");
 
         assert!(!command_codemode(&mut st, "codemode bogus"));
@@ -1940,6 +2198,80 @@ mod tests {
             ))
             .expect("script runs");
         assert!(out.text.contains("null"), "got: {}", out.text);
+    }
+
+    /// `api()` 端到端：概览列命名空间、`api("ns")` 给成员签名、
+    /// `api("<tool>")` 给完整文档、`api({ query })` 搜索；未知名进了搜索而不是报错。
+    #[test]
+    fn script_api_answers_namespaces_tools_and_searches() {
+        let (_ad, _g) = setup();
+
+        let namespaced = |name: &str, description: &str| {
+            let mut tool = ExtensionTool::simple(
+                name,
+                description,
+                json!({"type": "object", "properties": {}}),
+                "",
+            );
+            tool.namespace = Some("dev-radius".to_string());
+            tool
+        };
+        let ctx = ToolExecCtx {
+            execute_tool: crate::core::extensions::unavailable_tool_exec(),
+            parent_tool_call_id: None,
+            nested_calls: Default::default(),
+            session_branch_entries: None,
+            script_tools: std::sync::Arc::new(vec![
+                namespaced("mcp__dev-radius__put", "Write a thing to the service."),
+                namespaced("mcp__dev-radius__get", "Read a thing from the service."),
+            ]),
+            cwd: "/tmp/x".to_string(),
+            make_sub_agent: std::sync::Arc::new(|_| Err("unused".to_string())),
+            parent_abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            agent_id: None,
+            depth: 0,
+            parent_model: None,
+            script_call: false,
+        };
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let run = |code: &str| {
+            rt.block_on(Codemode.execute_tool_async(
+                TOOL_NAME.to_string(),
+                json!({ "code": code }),
+                ctx.clone(),
+            ))
+            .expect("script runs")
+            .text
+        };
+
+        // 概览：命名空间带工具数，成员以脚本标识符列出
+        let text = run("return await api()");
+        assert!(text.contains("dev-radius — 2 tools"), "got: {text}");
+        assert!(text.contains("mcp__dev_radius__get"), "got: {text}");
+
+        // 命名空间：每个成员一行签名
+        let text = run("return await api('mcp__dev_radius')");
+        assert!(text.contains("dev-radius: 2 tools"), "got: {text}");
+        assert!(text.contains("tools.mcp__dev_radius__get("), "got: {text}");
+        assert!(text.contains("Read a thing"), "got: {text}");
+
+        // 工具：完整文档（含 describeTool 那份声明）
+        let text = run("return await api('mcp__dev_radius__put')");
+        assert!(text.contains("declare const tools"), "got: {text}");
+        assert!(text.contains("Write a thing"), "got: {text}");
+
+        // 搜索：命中项带签名
+        let text = run("return await api({ query: 'read a thing' })");
+        assert!(
+            text.contains("best matches for \"read a thing\""),
+            "got: {text}"
+        );
+        assert!(text.contains("tools.mcp__dev_radius__get("), "got: {text}");
+
+        // 未知名：不报错，改走搜索
+        let text = run("return await api('nothing-like-this')");
+        assert!(text.contains("no namespace or tool named"), "got: {text}");
     }
 
     /// 未超预算时原样返回（不落盘）。
