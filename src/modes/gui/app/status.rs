@@ -9,7 +9,7 @@
 use super::GuiApp;
 use crate::{
     core::provider::{AgentMessage, calculate_context_tokens, estimate_tokens, usable_usage},
-    extensions::{footer::format_tokens, goal, plan_mode},
+    extensions::{channels, footer::format_tokens, goal, plan_mode},
     modes::gui::{bridge::UsageTotals, transcript::Block},
     utils::tokens::{self, TokenMeter},
 };
@@ -206,6 +206,11 @@ impl GuiApp {
         right.push_str(&format!(" · ${:.4}", u.cost));
 
         let mut tail = String::new();
+
+        // 只标「正在长轮询」：开关注释不到事实（见 channels::is_polling）
+        if channels::is_polling() {
+            tail.push_str(" · 📧");
+        }
 
         if goal::is_active() {
             tail.push_str(" · 🎯 goal");
