@@ -6,7 +6,13 @@ license = "MIT"
 readme = "README.md"
 repository = "https://github.com/heng30/prux"
 keywords = ["cli", "tui", "llm", "agent", "terminal"]
-exclude = ["screenshot/", "tests/", "examples/", "migrations/"]
+exclude = [
+  "screenshot/",
+  "tests/",
+  "examples/",
+  "migrations/",
+  "assets/pet/",
+]
 description = "A minimal terminal coding agent: TUI, built-in coding tools, and an extension system"
 default-run = "prux"
 categories = [
