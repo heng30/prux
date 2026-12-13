@@ -340,8 +340,13 @@ fn start() {
         return;
     };
 
-    // 没有 tokio 运行时（单测 / 非交互启动早期）就别起后台任务。
+    // 宿主管的命令线程都在 tokio 运行时上下文里（GUI 的视图线程由 `gui::run` 进入）。
+    // 拿不到运行时（单测等）时给出明确提示，别静默不起轮询、把状态留在 `stopped`。
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        notify_plain(
+            "channels: no async runtime available to start polling",
+            UiNotifyLevel::Warning,
+        );
         return;
     };
 

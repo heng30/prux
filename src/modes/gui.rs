@@ -58,8 +58,12 @@ const MONO_FONT_BYTES: &[u8] = embedded_bytes!("fonts/SourceCodePro-Regular.otf"
 pub fn run(startup: Startup, rt: &Handle) {
     theme::set_ui_scale(settings_manager::read_settings_ui_scale());
 
-    // 视图线程没有 tokio 运行时：登记它，扩展的一次性异步任务（`/btw`、`/recap` 等）才能跑起来
+    // 视图线程不在任何 tokio 运行时里：登记它，扩展的一次性异步任务（`/btw`、`/recap` 等）才能跑起来
     async_task::install(rt.clone());
+    // 再进入运行时上下文：扩展命令里直接的 `Handle::try_current()`（`/channels start`、
+    // `/update check`、`/memory maintain` …）也拿得到句柄，不必每个扩展各自找运行时。
+    // 守卫活到 `run` 结束：视图线程全程只跑同步回调，不驱动这个运行时。
+    let _runtime_ctx = rt.enter();
 
     // GUI 自己记住的明暗优先；没存过才用 --theme / settings.theme，最后回落暗色
     let gui_theme = settings_manager::read_settings_theme_gui();
