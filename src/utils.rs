@@ -16,6 +16,7 @@ pub mod geometry;
 pub mod gh;
 pub mod git;
 pub mod glyphs;
+pub mod hidden;
 pub mod http;
 pub mod ignore;
 pub mod image;

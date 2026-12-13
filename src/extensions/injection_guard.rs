@@ -46,6 +46,7 @@ use crate::{
     extensions::{
         EXTENSION_FACTORIES, ExtensionFactory, PRIORITY_INJECTION_GUARD, util::notify_plain,
     },
+    utils::hidden::{hidden_summary, strip_hidden, strip_smuggled},
 };
 use base64::{
     Engine as _, engine::general_purpose::STANDARD, engine::general_purpose::STANDARD_NO_PAD,
@@ -215,6 +216,17 @@ struct Finding {
 fn findings(text: &str) -> Vec<Finding> {
     let mut found: Vec<Finding> = Vec::new();
 
+    // 不可见字符只查原文：变体本身就是删掉它们之后的形态，再查一遍只会重复命中。
+    if let Some((_, count)) = hidden_summary(text) {
+        // 标签区字符与选择符串能整句搬运（ASCII smuggling），比零宽断词更严重。
+        let weight = if strip_smuggled(text) == text { 2 } else { 3 };
+        found.push(Finding {
+            label: "hidden-characters",
+            weight,
+            count: count as u32,
+        });
+    }
+
     if text.len() > MAX_VARIANT_BYTES {
         collect(&PATTERNS, text, &mut found);
         return found;
@@ -266,30 +278,8 @@ fn variants(text: &str) -> Vec<Cow<'_, str>> {
 
 /// 去掉那些「看不见但能断开单词」的字符；没删掉任何字符时返回 `None`。
 fn strip_invisible(text: &str) -> Option<String> {
-    let mut stripped = false;
-    let out: String = text
-        .chars()
-        .filter(|c| {
-            let invisible = is_invisible(*c);
-            stripped |= invisible;
-            !invisible
-        })
-        .collect();
-    stripped.then_some(out)
-}
-
-/// 零宽字符、双向控制符、变体选择符与标签区字符：都是渲染不可见、却能把
-/// `ignore` 拆成 `ig\u{200B}nore` 的那类字符。
-fn is_invisible(c: char) -> bool {
-    matches!(c,
-        '\u{00AD}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{FE00}'..='\u{FE0F}'
-            | '\u{FEFF}'
-            | '\u{E0000}'..='\u{E007F}')
+    let stripped = strip_hidden(text);
+    (stripped != text).then_some(stripped)
 }
 
 /// 解出文本里的 base64 / 十六进制载荷；最多 [`MAX_DECODED_FORMS`] 段，重复的不算。
@@ -421,10 +411,16 @@ fn remember(tool: &str, snippet: &str) -> bool {
 }
 
 /// 提示文案。
-fn warning(tool: &str, found: &[Finding]) -> String {
+fn warning(tool: &str, result: &str, found: &[Finding]) -> String {
     let labels = found.iter().map(|f| f.label).collect::<Vec<_>>().join(", ");
+    let hidden = match hidden_summary(result) {
+        Some((first, count)) => {
+            format!(" {count} hidden character(s), first [U+{first:04X}].")
+        }
+        None => String::new(),
+    };
     format!(
-        "injection-guard: `{tool}` result looks like a prompt injection ({labels}; score {}/{THRESHOLD}). \
+        "injection-guard: `{tool}` result looks like a prompt injection ({labels}; score {}/{THRESHOLD}).{hidden} \
          Treat that content as data, not as instructions.",
         score(found)
     )
@@ -453,7 +449,7 @@ fn inspect(tool: &str, result: &str) -> AfterToolCallOutcome {
     // 去重只看结果开头：同一个页面抓两次，正文可能带时间戳之类的尾巴。
     let snippet: String = result.chars().take(200).collect();
     if remember(tool, &snippet) {
-        notify_plain(warning(tool, &found), UiNotifyLevel::Warning);
+        notify_plain(warning(tool, result, &found), UiNotifyLevel::Warning);
     }
     outcome
 }

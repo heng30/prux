@@ -60,6 +60,7 @@ const DOCS: &[(&str, &str)] = &[
         embedded!("docs/extensions/papers.md"),
     ),
     ("extensions/hooks.md", embedded!("docs/extensions/hooks.md")),
+    ("extensions/trace.md", embedded!("docs/extensions/trace.md")),
     ("extensions/rtk.md", embedded!("docs/extensions/rtk.md")),
     ("extensions/rpc.md", embedded!("docs/extensions/rpc.md")),
     ("custom-provider.md", embedded!("docs/custom-provider.md")),

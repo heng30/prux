@@ -64,6 +64,7 @@ pub mod subagent;
 pub mod tasks;
 pub mod terminal;
 pub mod tool_search;
+pub mod trace;
 pub mod update_check;
 pub mod usage;
 pub mod vet;
@@ -208,6 +209,8 @@ pub const PRIORITY_RPC: u32 = 33;
 pub const PRIORITY_TERMINAL: u32 = 32;
 /// channels Telegram 桥扩展的注册优先级。
 pub const PRIORITY_CHANNELS: u32 = 31;
+/// trace 可验证会话审计链扩展的注册优先级。
+pub const PRIORITY_TRACE: u32 = 30;
 /// tool_search 延迟工具检索扩展的注册优先级。
 pub const PRIORITY_BANNER: u32 = 20;
 /// bouncyballs-banner 启动横幅扩展的注册优先级：比静态版小一档，后注册故默认生效。

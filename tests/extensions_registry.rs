@@ -82,6 +82,7 @@ fn register_all_collects_and_sorts_slices() {
         "ask-user-question",
         "processes",
         "papers",
+        "trace",
     ] {
         unregister_extension(n);
     }
@@ -210,6 +211,10 @@ fn register_all_collects_and_sorts_slices() {
     assert!(
         !is_extension_enabled("processes"),
         "processes 应默认不启用（后台 job 会长期占用系统资源）"
+    );
+    assert!(
+        !is_extension_enabled("trace"),
+        "trace 应默认不启用（会持续往磁盘追加审计记录）"
     );
     // update-check 默认启用（版本提示属于开箱能力）
     assert!(

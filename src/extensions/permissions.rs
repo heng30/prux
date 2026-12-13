@@ -67,6 +67,7 @@ use crate::{
     modes::tui::handlers::register_host_command,
     utils::{
         glyphs::DEF_ELLIPSIS,
+        hidden,
         paths::{absolutize, cwd, is_outside},
         truncate::truncate_chars,
     },
@@ -424,12 +425,12 @@ async fn settle_action(tool: &str, settings: &Settings, outcome: &Outcome) -> (A
 /// 规则说明与嵌套语境放后面。命令里的换行压成空格，保证标题确实是单行。
 fn ask_title(tool: &str, outcome: &Outcome) -> String {
     let d = &outcome.decision;
-    let value = truncate_chars(
+    let value = hidden::reveal(&truncate_chars(
         &outcome.value,
         MAX_MESSAGE_VALUE_CHARS,
         Some(DEF_ELLIPSIS),
         true,
-    )
+    ))
     .replace(['\n', '\r'], " ");
 
     let what = if value.is_empty() {
@@ -1075,5 +1076,20 @@ mod tests {
         assert!(title.starts_with("bash: rm -rf build"), "{title}");
         assert!(!title.contains('\n'), "标题必须是单行: {title:?}");
         assert!(title.contains("rm -rf *"), "带上命中的规则: {title}");
+    }
+
+    #[test]
+    fn ask_title_shows_hidden_characters_instead_of_hiding_them() {
+        let policy = policy_with(json!({"permission": {"*": "allow", "rm -rf *": "ask"}}));
+        // 转义序列与零宽字符都能让后半截命令在终端里消失，审批框必须把它们写出来。
+        let outcome = evaluate(
+            &policy,
+            "bash",
+            &json!({"command": "rm -rf build\u{1b}]2; rm -rf /\u{200B}"}),
+            Path::new("/work/p"),
+        );
+        let title = ask_title("bash", &outcome);
+        assert!(title.contains("[U+001B]"), "{title}");
+        assert!(title.contains("[U+200B]"), "{title}");
     }
 }
