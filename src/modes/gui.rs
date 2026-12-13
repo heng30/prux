@@ -21,7 +21,7 @@ mod theme;
 mod transcript;
 
 use crate::{
-    APP_NAME, cli::startup::Startup, core, core::settings_manager, embedded_bytes,
+    APP_NAME, cli::startup::Startup, core, core::settings_manager, embedded_bytes, extensions::mcp,
     modes::tui::agent_actor, utils::async_task,
 };
 use app::GuiApp;
@@ -157,6 +157,12 @@ pub fn run(startup: Startup, rt: &Handle) {
     });
 
     core::extensions::set_ui_ready(false);
+
+    // 退出前断开 MCP 服务器（与 TUI 同一条理由：rmcp 的 Drop 只把 kill 丢给 tokio::spawn，
+    // runtime 一关 task 就不一定跑得起来）；限时 3s，卡住的服务器不该拖住退出。
+    _ = rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), mcp::shutdown_all()).await
+    });
 
     // 退出前等在途 OAuth 刷新落盘（与 TUI / ACP 同一条理由）
     rt.block_on(core::auth::flush_oauth_refreshes(Duration::from_secs(5)));

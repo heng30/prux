@@ -949,8 +949,9 @@ async fn connect(
 
 /// 把 tokio `Command` 包成 rmcp 要的 `CommandWrap`。
 ///
-/// Unix 上让子进程自成进程组：服务器自己退出后，rmcp 丢弃 transport 时走的是
-/// `killpg`，`npx` 这类包装器与自带管道的 helper 不会残留（Windows 上只会杀直接子进程）。
+/// Unix 上让子进程自成进程组、Windows 上挂进 job object：服务器自己退出后，rmcp 丢弃
+/// transport 时的 kill 落到整棵进程树上，`npx`、`cmd /c x.bat` 这类包装器与它们拉起的
+/// 孙进程不会残留。
 fn command_wrap(process: Command) -> process_wrap::tokio::CommandWrap {
     #[cfg(unix)]
     {
@@ -960,7 +961,9 @@ fn command_wrap(process: Command) -> process_wrap::tokio::CommandWrap {
     }
     #[cfg(not(unix))]
     {
-        process_wrap::tokio::CommandWrap::from(process)
+        let mut wrap = process_wrap::tokio::CommandWrap::from(process);
+        wrap.wrap(process_wrap::tokio::JobObject);
+        wrap
     }
 }
 

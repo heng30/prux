@@ -47,8 +47,10 @@ static CACHE_WATCH_FACTORY: ExtensionFactory = ExtensionFactory {
 struct CacheStamp {
     /// 产生写入的 provider（用于回查目录 TTL）。
     provider: String,
-    /// 产生写入的模型 id（用于回查目录 TTL）。
+    /// 产生写入的**配置**模型 id（目录里的 TTL 用它查）。
     model: String,
+    /// 服务端实际服务的模型 id（`responseModel ?? model`）；判断「还是同一个模型」用它。
+    served: String,
     /// 该次请求完成的时刻（[`now_ms`] 的墙钟毫秒，只用于算经过时间）。
     at: u64,
     /// 写入缓存的 token 数（> 0 才说明缓存里确实有内容）。
@@ -171,20 +173,28 @@ impl Extension for CacheWatch {
 
 /// 处理一次 `turn_end`：先判意外未命中（要用上一轮的信息），再更新本轮时间线。
 fn handle_turn_end(event: &Value) {
-    let Some((view, provider, model)) = usage_view(event) else {
+    let Some(turn) = usage_view(event) else {
         return;
     };
 
-    if provider.is_empty() || model.is_empty() {
+    if turn.provider.is_empty() || turn.model.is_empty() {
         return;
     }
 
     let now = now_ms();
+    let TurnUsage {
+        provider,
+        model,
+        served,
+        view,
+    } = turn;
     let mut st = lock();
 
+    // TTL 用配置名查目录，是否「同一个模型」用服务端名比：网关改写拼写
+    // （`claude-opus-5.5` → `claude-opus-5-5`）不该被当成换了模型。
     if let Some(ttl) = cache_ttl_ms(&provider, &model)
         && let Some(last) = st.last_write.clone()
-        && last.model == model
+        && last.served == served
         && is_unexpected_miss(&view, last.written, elapsed_ms(last.at, now), ttl)
         && st.miss_warned_at != Some(last.at)
     {
@@ -204,6 +214,7 @@ fn handle_turn_end(event: &Value) {
         st.last_write = Some(CacheStamp {
             provider,
             model,
+            served,
             at: now,
             written: view.write,
         });
@@ -244,8 +255,20 @@ fn notify(text: String, level: UiNotifyLevel) {
     request_ui(ExtensionUiRequest::Notify { text, level });
 }
 
+/// 一次 `turn_end` 里与缓存相关的读数与模型归属。
+struct TurnUsage {
+    /// 产生这次响应的 provider。
+    provider: String,
+    /// 请求的模型 id（目录 TTL 用这个查，目录键就是配置名）。
+    model: String,
+    /// 服务端实际服务的模型 id（`message.responseModel ?? message.model`）。
+    served: String,
+    /// 缓存相关的 token 读数。
+    view: UsageView,
+}
+
 /// 从 `turn_end` 事件里取用量读数与 provider/model；缺 `message` / `usage` 时返回 `None`。
-fn usage_view(event: &Value) -> Option<(UsageView, String, String)> {
+fn usage_view(event: &Value) -> Option<TurnUsage> {
     let message = event.get("message")?;
     let usage = message.get("usage")?;
 
@@ -267,8 +290,18 @@ fn usage_view(event: &Value) -> Option<(UsageView, String, String)> {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    let served = message
+        .get("responseModel")
+        .and_then(Value::as_str)
+        .unwrap_or(&model)
+        .to_string();
 
-    Some((view, provider, model))
+    Some(TurnUsage {
+        provider,
+        model,
+        served,
+        view,
+    })
 }
 
 /// 目录里当前保留档位下该模型的 prompt cache TTL（毫秒）。
@@ -399,19 +432,39 @@ mod tests {
 
     #[test]
     fn usage_view_reads_snake_case_fields() {
-        let (view, provider, model) = usage_view(&turn_end("anthropic", "claude-x", 7, 9)).unwrap();
+        let turn = usage_view(&turn_end("anthropic", "claude-x", 7, 9)).unwrap();
         assert_eq!(
-            view,
+            turn.view,
             UsageView {
                 input: 10,
                 read: 7,
                 write: 9
             }
         );
-        assert_eq!(provider, "anthropic");
-        assert_eq!(model, "claude-x");
+        assert_eq!(turn.provider, "anthropic");
+        assert_eq!(turn.model, "claude-x");
+        assert_eq!(turn.served, "claude-x", "没有 responseModel 时回落到配置名");
 
         assert!(usage_view(&json!({ "type": "turn_end" })).is_none());
+    }
+
+    /// 网关把配置名改写后，TTL 仍按配置名查目录、同一模型判定按服务端名比。
+    #[test]
+    fn served_model_id_is_used_for_the_same_model_check() {
+        let mut ev = turn_end("github-copilot", "claude-opus-5.5", 0, 900);
+        ev["message"]["responseModel"] = json!("claude-opus-5-5");
+        let turn = usage_view(&ev).unwrap();
+        assert_eq!(turn.model, "claude-opus-5.5");
+        assert_eq!(turn.served, "claude-opus-5-5");
+
+        let (_g, _ad) = guard();
+        reset();
+        drain_ui();
+        handle_turn_end(&ev);
+        let st = lock();
+        let last = st.last_write.as_ref().expect("写入应被记录");
+        assert_eq!(last.model, "claude-opus-5.5", "TTL 查询用配置名");
+        assert_eq!(last.served, "claude-opus-5-5", "模型判定用服务端名");
     }
 
     #[test]
@@ -455,6 +508,7 @@ mod tests {
         st.last_write = Some(CacheStamp {
             provider: "no-such-provider".to_string(),
             model: "no-such-model".to_string(),
+            served: "no-such-model".to_string(),
             at: now_ms(),
             written: 500,
         });
@@ -478,6 +532,7 @@ mod tests {
         lock().last_write = Some(CacheStamp {
             provider: "anthropic".to_string(),
             model: model.to_string(),
+            served: model.to_string(),
             at: now_ms().saturating_sub(400_000),
             written: 500,
         });
@@ -511,6 +566,7 @@ mod tests {
         lock().last_write = Some(CacheStamp {
             provider: "anthropic".to_string(),
             model: model.to_string(),
+            served: model.to_string(),
             at: now_ms().saturating_sub(1_000),
             written: 900,
         });

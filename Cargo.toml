@@ -1,18 +1,12 @@
 [package]
 name = "prux"
-version = "1.9.0"
+version = "1.10.0"
 edition = "2024"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/heng30/prux"
 keywords = ["cli", "tui", "llm", "agent", "terminal"]
-exclude = [
-  "screenshot/",
-  "tests/",
-  "examples/",
-  "migrations/",
-  "assets/pet/",
-]
+exclude = ["screenshot/", "tests/", "examples/", "migrations/", "assets/pet/"]
 description = "A minimal terminal coding agent: TUI, built-in coding tools, and an extension system"
 default-run = "prux"
 categories = [
@@ -198,6 +192,7 @@ ascii-dag = { version = "0.11", default-features = false, features = [
 ] }
 process-wrap = { version = "11.1", default-features = false, features = [
   "tokio1",
+  "job-object",
   "process-group",
 ] }
 ratatui-image = { version = "12.0", default-features = false, features = [

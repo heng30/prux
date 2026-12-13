@@ -3263,13 +3263,19 @@ impl Agent {
         tool_results.push((fin.call.clone(), result_msg));
     }
 
-    /// 文件变更队列键：canonical path
+    /// 文件变更队列键：真实路径（不存在的新建文件回落到未归一路径 + 平台大小写归一）。
     fn mutation_key(cwd: &str, path: &str) -> String {
         let p = tools::resolve_tool_path(path, cwd);
-        std::fs::canonicalize(&p)
+        let key = std::fs::canonicalize(&p)
             .unwrap_or(p)
             .to_string_lossy()
-            .into_owned()
+            .into_owned();
+
+        // 新建文件此时还不存在，`canonicalize` 拿不到真实大小写：
+        // Windows 上同一文件的不同大小写写法会拿到两把锁、并发写进去
+        #[cfg(windows)]
+        let key = key.to_lowercase();
+        key
     }
 
     /// 构造 bash 流式输出回调（100ms 节流）。通过共享 json_sink 发 `tool_execution_update` 事件。

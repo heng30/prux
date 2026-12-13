@@ -407,6 +407,50 @@
     "type": "chat"
   },
   {
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot",
+    "name": "DeepSeek V4.1 Flash 1017 Spot",
+    "api": "openai-completions",
+    "provider": "together",
+    "baseUrl": "https://api.together.ai/v1",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "cost": {
+      "input": 0.2,
+      "output": 0.8,
+      "cacheRead": 0.004,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1048576,
+    "maxTokens": 384000,
+    "compat": {
+      "supportsStore": false,
+      "supportsReasoningEffort": false,
+      "maxTokensField": "max_tokens",
+      "thinkingFormat": "together",
+      "supportsLongCacheRetention": false,
+      "supportsStrictMode": false
+    },
+    "thinkingLevelMap": {
+      "minimal": null,
+      "low": null,
+      "medium": null
+    },
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  {
     "id": "elorian-labs/glimpse-1.0",
     "name": "Glimpse 1.0",
     "api": "openai-completions",
@@ -879,9 +923,9 @@
       "text"
     ],
     "cost": {
-      "input": 1.4,
-      "output": 4.4,
-      "cacheRead": 0.26,
+      "input": 1.26,
+      "output": 3.96,
+      "cacheRead": 0.234,
       "cacheWrite": 0
     },
     "contextWindow": 1048575,

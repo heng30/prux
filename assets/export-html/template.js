@@ -1377,8 +1377,27 @@
         let userMessages = 0, assistantMessages = 0, toolResults = 0;
         let customMessages = 0, compactions = 0, branchSummaries = 0, toolCalls = 0;
         const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-        const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+        const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
         const models = new Set();
+
+        // 与 /session 同口径：assistant 回复、tool result、缓存保温（usage_record）、
+        // 压缩与分支摘要的用量全部计入；总额优先用供应商上报的 cost.total。
+        function addUsage(usage) {
+          if (!usage) return;
+          tokens.input += usage.input || 0;
+          tokens.output += usage.output || 0;
+          tokens.cacheRead += usage.cacheRead || 0;
+          tokens.cacheWrite += usage.cacheWrite || 0;
+          const u = usage.cost;
+          if (!u) return;
+          cost.input += u.input || 0;
+          cost.output += u.output || 0;
+          cost.cacheRead += u.cacheRead || 0;
+          cost.cacheWrite += u.cacheWrite || 0;
+          // 供应商上报的总额可能不等于分项之和（1h 缓存写入按加价计），优先用它
+          const componentTotal = (u.input || 0) + (u.output || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
+          cost.total += typeof u.total === 'number' ? u.total : componentTotal;
+        }
 
         for (const entry of entryList) {
           if (entry.type === 'message') {
@@ -1386,26 +1405,23 @@
             if (msg.role === 'user') userMessages++;
             if (msg.role === 'assistant') {
               assistantMessages++;
-              if (msg.model) models.add(msg.provider ? `${msg.provider}/${msg.model}` : msg.model);
-              if (msg.usage) {
-                tokens.input += msg.usage.input || 0;
-                tokens.output += msg.usage.output || 0;
-                tokens.cacheRead += msg.usage.cacheRead || 0;
-                tokens.cacheWrite += msg.usage.cacheWrite || 0;
-                if (msg.usage.cost) {
-                  cost.input += msg.usage.cost.input || 0;
-                  cost.output += msg.usage.cost.output || 0;
-                  cost.cacheRead += msg.usage.cost.cacheRead || 0;
-                  cost.cacheWrite += msg.usage.cost.cacheWrite || 0;
-                }
-              }
+              const served = msg.responseModel || msg.model;
+              if (served) models.add(msg.provider ? `${msg.provider}/${served}` : served);
+              addUsage(msg.usage);
               toolCalls += msg.content.filter(c => c.type === 'toolCall').length;
             }
-            if (msg.role === 'toolResult') toolResults++;
+            if (msg.role === 'toolResult') {
+              toolResults++;
+              addUsage(msg.usage);
+            }
+          } else if (entry.type === 'usage_record') {
+            addUsage(entry.usage);
           } else if (entry.type === 'compaction') {
             compactions++;
+            addUsage(entry.usage);
           } else if (entry.type === 'branch_summary') {
             branchSummaries++;
+            addUsage(entry.usage);
           } else if (entry.type === 'custom_message') {
             customMessages++;
           }
@@ -1417,7 +1433,7 @@
       const globalStats = computeStats(entries);
 
       function renderHeader() {
-        const totalCost = globalStats.cost.input + globalStats.cost.output + globalStats.cost.cacheRead + globalStats.cost.cacheWrite;
+        const totalCost = globalStats.cost.total;
 
         const tokenParts = [];
         if (globalStats.tokens.input) tokenParts.push(`↑${formatTokens(globalStats.tokens.input)}`);

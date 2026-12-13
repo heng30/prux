@@ -53,6 +53,7 @@ use crate::{
         settings_manager, tools_manager,
     },
     error::{Error, Result},
+    extensions::mcp,
     modes::{
         cwd_store,
         tui::{
@@ -514,6 +515,11 @@ pub async fn run_interactive(
     // 退出前等在途 OAuth 刷新落盘：provider 答完可能已轮转 refresh token，
     // 进程直接结束会让新 token 丢掉
     core::auth::flush_oauth_refreshes(Duration::from_secs(5)).await;
+
+    // 退出前断开 MCP 服务器：rmcp 的 Drop 只把 kill 丢给 `tokio::spawn`，runtime 一关
+    // 那个 task 就不一定跑得起来，stdio 子进程（尤其 Windows 下包装器拉起的孙进程）
+    // 会留在系统里。限时 3s，卡住的服务器不该拖住退出。
+    _ = tokio::time::timeout(Duration::from_secs(3), mcp::shutdown_all()).await;
 
     // 退出前撤销 OSC 7501 状态（仅上报过的终端才写；终端已消失时写不进去也没意义）
     if let Some(sequence) = shared

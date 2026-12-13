@@ -192,6 +192,24 @@ pub fn invalidate_manager() {
     *manager_cache().lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// 退出前断开全部 MCP 服务器（进程收尾时调用）。
+///
+/// 必须在 tokio 运行时还在时 await：rmcp 的 `Drop` 只把 kill 丢给 `tokio::spawn`，
+/// runtime 一开始关闭那个 task 就跑不起来，stdio 子进程（尤其 Windows 下包装器拉起的
+/// 孙进程）会留在系统里。返回是否真的关过连接。
+pub async fn shutdown_all() -> bool {
+    let manager = manager_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .map(|cached| cached.manager);
+    let Some(manager) = manager else {
+        return false;
+    };
+    manager.disconnect_all().await;
+    true
+}
+
 /// 取（或重建）当前 cwd 的管理器。
 fn manager_for(cwd: &str) -> Result<McpManager, ToolError> {
     let cwd = PathBuf::from(if cwd.is_empty() { "." } else { cwd });

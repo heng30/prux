@@ -61,6 +61,22 @@ fn context_prefers_override_and_dedupes() {
     assert!(files[0].1.contains("override"));
 }
 
+#[cfg(unix)]
+#[test]
+fn symlinked_agent_dir_does_not_duplicate_a_context_file() {
+    // agentDir 是祖先目录的符号链接 → 同一份 AGENTS.md 只该注入一次
+    let root = tempfile::tempdir().unwrap();
+    let proj = root.path().join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(root.path().join("AGENTS.md"), "shared rules").unwrap();
+    let link = root.path().join("agent");
+    std::os::unix::fs::symlink(root.path(), &link).unwrap();
+
+    let files = load_project_context_files(proj.to_str().unwrap(), &link);
+    let contents: Vec<&str> = files.iter().map(|(_, c)| c.as_str()).collect();
+    assert_eq!(contents, vec!["shared rules"]);
+}
+
 // ---------- skills ----------
 
 #[test]

@@ -96,8 +96,17 @@ fn shadowed_by_worktree(file: &Path, worktree_root: &Path, cwd: &Path) -> bool {
     }
 }
 
+/// 去重键：真实路径（`canonicalize` 已解开符号链接、短名与大小写差异），
+/// 取不到时回落到原路径。`agent_dir` 与某个祖先目录指向同一份文件时（符号链接，
+/// 或 Windows 上仅大小写不同）只该注入一次。
+fn dedupe_key(path: &str) -> String {
+    std::fs::canonicalize(path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string())
+}
+
 /// 收集需要注入的项目上下文文件，返回 `(绝对路径, 内容)` 列表。
-/// 先取全局 `agent_dir` 下的文件，再取 cwd 到根目录的祖先链（根在前、cwd 在后），按路径去重；
+/// 先取全局 `agent_dir` 下的文件，再取 cwd 到根目录的祖先链（根在前、cwd 在后），按真实路径去重；
 /// 处于 git worktree 时跳过被主仓库遮蔽的祖先文件，避免同一逻辑仓库重复加载。
 pub fn load_project_context_files(cwd: &str, agent_dir: &Path) -> Vec<(String, String)> {
     let resolved_cwd = PathBuf::from(cwd);
@@ -107,7 +116,7 @@ pub fn load_project_context_files(cwd: &str, agent_dir: &Path) -> Vec<(String, S
     let mut seen_paths = HashSet::new();
 
     if let Some(global) = load_context_file_from_dir(&resolved_agent_dir) {
-        seen_paths.insert(global.0.clone());
+        seen_paths.insert(dedupe_key(&global.0));
         context_files.push(global);
     }
 
@@ -126,9 +135,10 @@ pub fn load_project_context_files(cwd: &str, agent_dir: &Path) -> Vec<(String, S
                 p.starts_with(&resolved_cwd) && shadowed_by_worktree(p, wt, &resolved_cwd)
             });
 
-            if !seen_paths.contains(&path) && !shadowed {
+            let key = dedupe_key(&path);
+            if !seen_paths.contains(&key) && !shadowed {
                 ancestor.push(context_file);
-                seen_paths.insert(path);
+                seen_paths.insert(key);
             }
         }
 
