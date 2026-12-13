@@ -14,6 +14,16 @@ use std::{
     path::PathBuf,
 };
 
+/// 系统提示 `<model>` 段里声明的模型身份。
+pub struct PromptModel {
+    /// 展示名（目录 `name`）；与 `id` 相同时提示里省掉 `id` 一项。
+    pub name: String,
+    /// 请求使用的模型 id（目录 `id`）。
+    pub id: String,
+    /// provider 标识（如 `anthropic`）。
+    pub provider: String,
+}
+
 /// 系统提示词的构建输入
 pub struct SystemPromptOptions {
     /// 当前工作目录（写入提示词尾部）
@@ -47,6 +57,10 @@ pub struct SystemPromptOptions {
     ///
     /// 默认/自定义提示词都追加（与 `mcp_servers` 段同位置逻辑）；空正文的段直接跳过。
     pub sections: Vec<(String, String)>,
+    /// 当前模型身份（`None` = 提示里不声明模型）。
+    ///
+    /// 模型切换后必须重建提示（见 `Agent::switch_model`），否则这里会留着旧模型名。
+    pub model: Option<PromptModel>,
 }
 
 /// 组装完整系统提示：有 `custom_prompt` 时整体替换默认提示词，否则用默认模板，
@@ -193,6 +207,7 @@ fn build_custom_system_prompt(
 ) -> String {
     let mut prompt = custom_prompt;
     prompt.push_str(&append_section);
+    prompt.push_str(&model_section(options));
     if !options.context_files.is_empty() {
         prompt.push_str("\n\n<project_context>\n\n");
         prompt.push_str("Project-specific instructions and guidelines:\n\n");
@@ -286,8 +301,9 @@ fn build_default_system_prompt(
         .collect::<Vec<_>>()
         .join("\n");
 
+    let model_section = model_section(options);
     let mut prompt = format!(
-        "You are an expert coding assistant operating inside {APP_NAME}, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.
+        "You are an expert coding assistant operating inside {APP_NAME}, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.{model_section}
 
 Available tools:
 {tools_list}
@@ -330,6 +346,25 @@ Guidelines:
     prompt.push_str(&mcp_servers_section());
 
     prompt
+}
+
+/// `<model>` 段（前面带两个换行）：告诉模型自己是哪个模型在服务；未声明模型时返回空串。
+fn model_section(options: &SystemPromptOptions) -> String {
+    let Some(model) = &options.model else {
+        return String::new();
+    };
+    let line = if model.name == model.id {
+        format!(
+            "You are powered by the model {} (provider: {}).",
+            model.name, model.provider
+        )
+    } else {
+        format!(
+            "You are powered by the model {} (id: {}, provider: {}).",
+            model.name, model.id, model.provider
+        )
+    };
+    format!("\n\n<model>\n{line}\n</model>")
 }
 
 /// 扩展贡献的提示段（前面带两个换行）；没有段时返回空串。
@@ -414,6 +449,7 @@ mod tests {
             skills: Vec::new(),
             custom_prompt: None,
             sections: Vec::new(),
+            model: None,
         }
     }
 
@@ -557,5 +593,40 @@ mod tests {
         opts.skills = vec![test_skill()];
         let prompt = build_system_prompt(&opts);
         assert!(!prompt.contains("<available_skills>"), "{prompt}");
+    }
+
+    /// `<model>` 段：展示名与 id 不同时两者都写，相同时省掉 `id`；未声明模型时不出现。
+    #[test]
+    fn model_section_reports_name_and_id() {
+        let mut opts = options();
+        opts.model = Some(PromptModel {
+            name: "GPT-6.3 Astra".into(),
+            id: "gpt-6.3-astra".into(),
+            provider: "openai".into(),
+        });
+        let prompt = build_system_prompt(&opts);
+        assert!(
+            prompt.contains("<model>\nYou are powered by the model GPT-6.3 Astra (id: gpt-6.3-astra, provider: openai).\n</model>"),
+            "{prompt}"
+        );
+
+        // name == id：降级为只写 provider
+        opts.model = Some(PromptModel {
+            name: "gpt-6.3-astra".into(),
+            id: "gpt-6.3-astra".into(),
+            provider: "openai".into(),
+        });
+        let prompt = build_system_prompt(&opts);
+        assert!(
+            prompt.contains("You are powered by the model gpt-6.3-astra (provider: openai)."),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("(id:"), "{prompt}");
+
+        // 未声明模型：整段不出现（自定义提示词同样不追加）
+        opts.model = None;
+        assert!(!build_system_prompt(&opts).contains("<model>"));
+        opts.custom_prompt = Some("ROLE ONLY".into());
+        assert!(!build_system_prompt(&opts).contains("<model>"));
     }
 }

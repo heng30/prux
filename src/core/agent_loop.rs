@@ -265,6 +265,7 @@ async fn start_turn(agent: &mut Agent, st: &mut RunLoopState) -> Result<bool> {
         }
         if let Some(m) = snap.model {
             agent.model = m;
+            agent.rebuild_tools();
         }
         if let Some(lvl) = snap.thinking_level {
             agent.set_thinking_level(&lvl);

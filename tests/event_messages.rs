@@ -54,6 +54,7 @@ fn test_model() -> ModelConfig {
         image_input: None,
         send_image_opt_in_header: None,
         thinking_budgets: None,
+        thinking_token_budget_field: None,
     }
 }
 

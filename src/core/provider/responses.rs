@@ -2066,6 +2066,7 @@ mod tests {
             provider_routing: None,
 
             thinking_budgets: None,
+            thinking_token_budget_field: None,
         }
     }
 

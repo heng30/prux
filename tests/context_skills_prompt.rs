@@ -251,6 +251,7 @@ fn prompt_options(cwd: &str) -> SystemPromptOptions {
         skills: vec![skill("skill-a", "skill A", PathBuf::from("/s/SKILL.md"))],
         custom_prompt: None,
         sections: Vec::new(),
+        model: None,
     }
 }
 

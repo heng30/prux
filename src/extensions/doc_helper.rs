@@ -159,6 +159,7 @@ mod tests {
             skills: Vec::new(),
             custom_prompt: None,
             sections: Vec::new(),
+            model: None,
         }
     }
 

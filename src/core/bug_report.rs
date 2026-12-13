@@ -757,6 +757,7 @@ mod tests {
             cost: None,
             max_retry_delay_ms: None,
             thinking_budgets: None,
+            thinking_token_budget_field: None,
             sampling_params: None,
             sampling_params_by_thinking_level: None,
             provider_routing: None,

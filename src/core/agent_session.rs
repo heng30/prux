@@ -21,7 +21,7 @@ use crate::{
         session_manager::{self, Session, SessionCreateOptions},
         session_v4, settings_manager,
         skills::Skill,
-        system_prompt::{SystemPromptOptions, build_system_prompt},
+        system_prompt::{PromptModel, SystemPromptOptions, build_system_prompt},
         tool_names,
         tools::{self, ToolError, ToolExecutionMode, ToolResult, ToolResultAttachment},
         virtual_models::{self, FailedRoute, ModelRouteReason, ModelRouteRequest},
@@ -193,6 +193,18 @@ pub struct ToolRebuildCtx {
     pub depth: u32,
 }
 
+/// 系统提示 `<model>` 段要声明的模型身份；展示名查不到（自定义模型）时用模型 id。
+fn prompt_model(model: &ModelConfig) -> PromptModel {
+    let name = model_resolver::find_model(&model.provider, &model.model_id)
+        .map(|e| e.name)
+        .unwrap_or_else(|_| model.model_id.clone());
+    PromptModel {
+        name,
+        id: model.model_id.clone(),
+        provider: model.provider.clone(),
+    }
+}
+
 /// 组装系统提示与工具列表（内置工具 + 已启用扩展工具）。
 /// Agent::new 与 Agent::rebuild_tools 共用，保证两处行为一致。
 fn compose_tools(
@@ -200,6 +212,7 @@ fn compose_tools(
     skills: &[Skill],
     rebuild_ctx: &ToolRebuildCtx,
     injected: &[InjectedChildTool],
+    model: Option<&ModelConfig>,
 ) -> (String, Vec<(String, String, Value)>, Vec<String>) {
     let selection = &rebuild_ctx.selection;
     let exclude_tools = &rebuild_ctx.exclude_tools;
@@ -332,6 +345,7 @@ fn compose_tools(
         skills: skills.to_vec(),
         custom_prompt: rebuild_ctx.system_prompt.clone(),
         sections,
+        model: model.map(prompt_model),
     });
 
     (sp, tools, hidden)
@@ -1052,7 +1066,7 @@ impl Agent {
             history = s.build_context_messages();
             core::extensions::restore_deferred_activations(&history);
         }
-        let (sp, tools, hidden) = compose_tools(&cwd, &skills, &rebuild_ctx, &[]);
+        let (sp, tools, hidden) = compose_tools(&cwd, &skills, &rebuild_ctx, &[], Some(&model));
 
         Ok(Agent {
             model,
@@ -1195,6 +1209,7 @@ impl Agent {
             &self.skills,
             &self.rebuild_ctx,
             &self.rebuild_ctx.injected_tools,
+            Some(&self.model),
         );
         self.system_prompt = sp;
         self.tools = tools;
@@ -1340,6 +1355,9 @@ impl Agent {
             .clone()
             .unwrap_or_else(|| "off".to_string());
         self.set_thinking_level(&current);
+
+        // 提示里的 `<model>` 段跟着模型走：不重建就会把旧模型名发给新模型
+        self.rebuild_tools();
         Ok(())
     }
 
@@ -5113,6 +5131,7 @@ mod tests {
             sampling_params_by_thinking_level: None,
             provider_routing: None,
             thinking_budgets: None,
+            thinking_token_budget_field: None,
         };
         assert_eq!(branch_summary_max_tokens(&model), None);
         model.max_tokens = Some(1024);
@@ -5755,6 +5774,7 @@ mod tests {
         let entry = model_resolver::ModelEntry {
             supports_mid_convo_effort: Some(false),
             requires_tools_with_tool_history: Some(false),
+            thinking_token_budget_field: None,
             model_type: Default::default(),
             id: "test-model".into(),
             name: "Test".into(),
@@ -5812,6 +5832,7 @@ mod tests {
         let entry = model_resolver::ModelEntry {
             supports_mid_convo_effort: Some(false),
             requires_tools_with_tool_history: Some(false),
+            thinking_token_budget_field: None,
             model_type: Default::default(),
             id: "test-model".into(),
             name: "Test".into(),
@@ -10093,7 +10114,7 @@ mod tests {
         let names = |tools: &[(String, String, Value)]| -> Vec<String> {
             tools.iter().map(|(n, _, _)| n.clone()).collect()
         };
-        let (prompt, tools, _hidden) = compose_tools(".", &[], &ctx, &[]);
+        let (prompt, tools, _hidden) = compose_tools(".", &[], &ctx, &[], None);
         let visible = names(&tools);
         assert!(visible.contains(&"expo_direct".to_string()), "{visible:?}");
         assert!(
@@ -10124,7 +10145,7 @@ mod tests {
             "{deferred:?}"
         );
         crate::core::extensions::activate_deferred_tools(&["expo_deferred".to_string()]);
-        let (_, tools, _) = compose_tools(".", &[], &ctx, &[]);
+        let (_, tools, _) = compose_tools(".", &[], &ctx, &[], None);
         assert!(names(&tools).contains(&"expo_deferred".to_string()));
 
         crate::core::extensions::clear_deferred_activations();
@@ -10166,7 +10187,7 @@ mod tests {
         crate::core::extensions::set_extension_enabled("codemode", true);
 
         let ctx = ToolRebuildCtx::default();
-        let (prompt, tools, hidden) = compose_tools(".", &[], &ctx, &[]);
+        let (prompt, tools, hidden) = compose_tools(".", &[], &ctx, &[], None);
         // 默认 `on` 模式不隐藏任何声明。
         assert!(hidden.is_empty(), "{hidden:?}");
 
@@ -10195,7 +10216,7 @@ mod tests {
 
         // 关闭扩展后描述恢复原样（扩展工具随之下线）。
         crate::core::extensions::set_extension_enabled("codemode", false);
-        let (_, tools, _) = compose_tools(".", &[], &ctx, &[]);
+        let (_, tools, _) = compose_tools(".", &[], &ctx, &[], None);
         assert!(tools.iter().all(|(n, _, _)| n != "codemode"));
 
         _ = crate::core::extensions::unregister_extension("codemode");
@@ -10239,7 +10260,7 @@ mod tests {
             selection: ToolSelection::tools(vec!["read".into(), "bash".into()]),
             ..ToolRebuildCtx::default()
         };
-        let (prompt, tools, hidden) = compose_tools(".", &[], &ctx, &[]);
+        let (prompt, tools, hidden) = compose_tools(".", &[], &ctx, &[], None);
         assert!(
             hidden.contains(&"cm_only_tool".to_string()),
             "only 模式应隐藏 direct 工具的声明：{hidden:?}"
@@ -10795,6 +10816,7 @@ mod tests {
             let entry = model_resolver::ModelEntry {
                 supports_mid_convo_effort: Some(false),
                 requires_tools_with_tool_history: Some(false),
+                thinking_token_budget_field: None,
                 model_type: Default::default(),
                 id: "test-model".into(),
                 name: "Test".into(),
@@ -10917,6 +10939,7 @@ mod tests {
             let entry = model_resolver::ModelEntry {
                 supports_mid_convo_effort: Some(false),
                 requires_tools_with_tool_history: Some(false),
+                thinking_token_budget_field: None,
                 model_type: Default::default(),
                 id: "test-model".into(),
                 name: "Test".into(),
@@ -10986,5 +11009,55 @@ mod tests {
             assert_eq!(opened.open_operations_count(), 0);
             assert!(opened.reduce_lane().is_ok());
         });
+    }
+
+    /// 切换模型后系统提示里的 `<model>` 段跟着换：不重建就会把旧模型名发给新模型。
+    #[test]
+    fn switch_model_rebuilds_the_model_section() {
+        let _lock = subagent_test_lock();
+        let _ad = crate::test_support::AgentDirGuard::temp();
+        std::fs::write(
+            crate::core::settings_manager::agent_dir().join("models.json"),
+            json!({"providers":{"prompt-demo":{
+                "apiKey":"sk-test",
+                "baseUrl":"http://127.0.0.1:1",
+                "api":"openai-completions",
+                "models":[{"id":"alpha","name":"Alpha"},{"id":"beta","name":"Beta"}]
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+
+        let entry = model_resolver::find_model("prompt-demo", "alpha").unwrap();
+        let mut agent = Agent::new(
+            entry,
+            ".".to_string(),
+            ToolSelection::tools(vec!["read".into()]),
+            Vec::new(),
+            None,
+            None,
+            None,
+            Vec::new(),
+            None,
+            Some("sk-test".to_string()),
+            true,
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(
+            agent
+                .system_prompt
+                .contains("You are powered by the model Alpha (id: alpha, provider: prompt-demo)."),
+            "{}",
+            agent.system_prompt
+        );
+
+        agent.switch_model("prompt-demo", "beta", false).unwrap();
+        let prompt = agent.system_prompt.clone();
+        assert!(
+            prompt.contains("You are powered by the model Beta (id: beta, provider: prompt-demo)."),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("model Alpha"), "{prompt}");
     }
 }

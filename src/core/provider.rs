@@ -93,6 +93,10 @@ const CONTEXT_SAFETY_TOKENS: u32 = 4096;
 /// 钳制后输出上限的最小值：至少 1，避免算出 0 让请求非法（对齐 pi 的 `MIN_MAX_TOKENS`）。
 const MIN_MAX_TOKENS: u32 = 1;
 
+/// 发思考预算时给正文回答保留的最小 token 数（对齐 pi 的 `MIN_ANSWER_TOKENS`）：
+/// 预算不能把整份输出额度吃完。
+pub const MIN_ANSWER_TOKENS: u32 = 1024;
+
 /// 一个语法约束工具的协议无关形式（两套 OpenAI 协议的 `custom` 工具用它）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GrammarToolSpec {
@@ -358,6 +362,10 @@ pub struct ModelConfig {
     /// 各级别 thinking token 预算
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_budgets: Option<Vec<u32>>,
+    /// compat.thinkingTokenBudgetField：请求体顶层承载思考预算的字段名（如 `thinking_budget`）；
+    /// `None` 表示不接受预算字段，请求里不发。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_token_budget_field: Option<String>,
     /// 模型 samplingParams 全量透传（temperature/top_p/top_k/min_p 等合并进请求体，键优先于默认但被显式参数覆盖）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sampling_params: Option<Value>,
@@ -436,6 +444,28 @@ impl ModelConfig {
             .as_ref()
             .and_then(|m| m.get(&level))
             .filter(|v| v.is_object())
+    }
+
+    /// 当前思考级别要发的顶层思考预算；不发时返回 `None`。
+    ///
+    /// 只有目录声明了 `compat.thinkingTokenBudgetField` 的模型才发，级别按
+    /// minimal/low/medium/high 取 `thinking_budgets`，`xhigh`/`max` 折成 `high`。
+    /// `ceiling`（本次请求的输出上限）已知时给回答留出 [`MIN_ANSWER_TOKENS`]。
+    pub fn thinking_budget_for_level(&self, level: &str, ceiling: Option<u32>) -> Option<u32> {
+        let budgets = self.thinking_budgets.as_ref()?;
+        if self.thinking_token_budget_field.is_none() {
+            return None;
+        }
+        let idx = match level {
+            "minimal" => 0,
+            "low" => 1,
+            "medium" => 2,
+            _ => 3,
+        };
+        let want = *budgets.get(idx)?;
+        // 输出上限未知时不发（对齐 pi：不知道要跟谁共享额度就不设预算）
+        let budget = want.min(ceiling?.saturating_sub(MIN_ANSWER_TOKENS));
+        (budget > 0).then_some(budget)
     }
 
     /// 当前模型支持的 thinking 级别
@@ -1943,6 +1973,7 @@ mod tests {
             sampling_params_by_thinking_level: None,
             provider_routing: None,
             thinking_budgets: None,
+            thinking_token_budget_field: None,
         }
     }
 

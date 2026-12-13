@@ -10,8 +10,7 @@
 > 已由 `make sync-models` 同步到 1.10.0（以上均在工作区未提交的暂存改动里）。
 >
 > **本轮进度**：`assets/changelog/v1.10.0.md` 已新建（`cargo check` 不再因缺文件失败）：
-> 1.1 / 1.2 / 1.3 / 1.4 / 1.5 / 1.6 已全部落码；2.1、2.2 仍是待决策的候选（本轮未做）；
-> 3.1 / 3.2 结构性不适用，无需动作。
+> 1.1 / 1.2 / 1.3 / 1.4 / 1.5 / 1.6 与 2.1 / 2.2 已全部落码；3.1 / 3.2 结构性不适用，无需动作。
 >
 > **收录规则**：只收录 ① prux 已实现功能的 bug 修复/行为变更 ② 1.9.0→1.10.0 区间内 pi 新增的能力。
 > prux 没有、且在 1.9.0 之前就已存在的 pi 能力（llama.cpp provider、Bedrock、chord / pi-env /
@@ -31,10 +30,9 @@
 
 1. **已修（bug 面）**：1.1 导出页统计、1.2 缓存提示的服务端模型 id、1.3 MCP 过期与退出收尾、
    1.4 上下文文件按真实路径去重、1.5 / 1.6 随之收口。
-2. **待决策（能力面）**：2.1（系统提示 `model` 段，要先决定「提示如何跟随模型切换」）、
-   2.2（`thinking_budget` 上限，涉及新设置项与请求字段）。
-   2.2 的数据面已经随 `make sync-models` 到位，缺的只是客户端；不做的后果是 qwen3.6/3.7 这类
-   只有开关的模型仍然不设预算上限。
+2. **已做（能力面）**：2.1 系统提示 `model` 段（按 ① 方案，切换模型时重建提示，不复刻 pi 那个
+   stale 模型 bug）、2.2 `thinking_budget` 上限（目录 `compat.thinkingTokenBudgetField` → 新设置
+   `thinkingBudgets` → 请求体顶层字段）。
 
 ---
 
@@ -199,7 +197,7 @@ prux 现状：`src/core/context.rs:102` `load_project_context_files()` 的 `seen
 
 ## 二、新增能力（1.9.0 → 1.10.0 首次出现）
 
-#### 2.1 🆕 系统提示里的 `model` 段：告诉模型「你是谁」
+#### 2.1 ✅ 系统提示里的 `model` 段：告诉模型「你是谁」
 
 pi 1.9.1 新增（`9a71cb569`）：系统提示多一个 `<model>` 段，内容形如
 `You are powered by the model GPT-6.3 Astra (id: gpt-6.3-astra, provider: openai).`，
@@ -226,7 +224,21 @@ prux 现状：`src/core/system_prompt.rs:18` 的 `SystemPromptOptions` 没有模
 - 注意事项：缓存保温（`cache_warmer`）取的是 `agent.system_prompt`，加了 `model` 段后
   保温请求会带上它，行为一致，不需要额外处理。
 
-#### 2.2 🆕 `thinking_budget` 上限：给「只有开关、没有档位」的模型兜个底
+**已落码**（走 ① 方案）：
+
+- `system_prompt.rs` 新增 `PromptModel { name, id, provider }` 与 `SystemPromptOptions.model`，
+  `model_section()` 渲染为 `<model>\nYou are powered by the model …\n</model>`，默认与自定义
+  提示词都追加；`name == id` 时降级成 `provider: <provider>`，`model` 为 `None` 时整段不出现。
+- `compose_tools()` 多收一个 `Option<&ModelConfig>`，用 `prompt_model()` 查目录要展示名
+  （查不到的自定义模型回退成模型 id）。
+- `switch_model()` 末尾调 `rebuild_tools()`；`agent_loop::start_turn` 里 `prepareNextTurn` 换模型
+  后同样重建一次。两条路径因此都不会把旧模型名发给新模型（pi 1.10.0 修的就是这个）。
+- `agent_loop` 的 `apply_context_with_system()` 不需要动：它拼的 `[0]` 就是重建后的
+  `agent.system_prompt`。
+- 用例：`system_prompt::tests::model_section_reports_name_and_id`、
+  `agent_session::tests::switch_model_rebuilds_the_model_section`。
+
+#### 2.2 ✅ `thinking_budget` 上限：给「只有开关、没有档位」的模型兜个底
 
 pi 1.10.0（catalog-only，`1685f685f`，修 #12996）：Qwen Token Plan 有两类模型问题——
 
@@ -253,7 +265,8 @@ prux 现状：
 
 1. `ModelResolver` 解析 `compat.thinkingTokenBudgetField` → `ModelConfig` 新字段
    （注意 catalog 里是**字符串**字段名，不是 bool；pi 另有已废弃的 `supportsThinkingTokenBudget`
-   布尔别名，prux 目录里 0 条命中，不用管）。
+   布尔别名，回落成默认字段名 `thinking_token_budget`，prux 目录里 0 条命中但用户
+   `models.json` 可能照 pi 的写法写，两行成本就一并支持）。
 2. 设置项 `thinkingBudgets: { minimal, low, medium, high }`（pi 的默认值：1024 / 2048 / 8192 / 16384，
    `MIN_ANSWER_TOKENS = 1024`）。prux 的 `settings_manager` 目前没有这个键，要新增
    `read_settings_thinking_budgets()`；写进 `rebuild_ctx` 与 `model_config_from_entry` 的调用点
@@ -262,9 +275,27 @@ prux 现状：
    **照 temperature 的做法直接读**，别改签名（`proxy` 网关也在调它）。
 3. 发送：`budget = min(budgets[level], max(0, ceiling - 1024))`，`ceiling = max_tokens ?? model.max_tokens`，
    `budget > 0` 时把 `thinkingTokenBudgetField` 的值写到请求体顶层。`xhigh`/`max` 先按 pi 的
-   `clampReasoning()` 折成 `high`。只在 `reasoning_effort.is_some()` 时发（关闭档不发）。
+   `clampReasoning()` 折成 `high`。只在 `reasoning_effort.is_some()` 时发（关闭档不发）；
+   `ceiling` 未知时同样不发（pi 那里会算出 NaN 并被 `budget > 0` 挡掉，等价于不设预算）。
 4. `off` 只发 `thinkingLevelMap.off` 的**字符串**值（pi 的 `typeof offValue === "string"` 判定）；
    prux 的 `can_disable()` 已经把 `Some(None)` 当不支持，语义一致 ✅。
+
+**已落码**：
+
+- `ModelEntry.thinking_token_budget_field` 解析 `compat.thinkingTokenBudgetField`（字符串字段名），
+  `model_config_from_entry()` 把它与 `settings_manager::read_settings_thinking_budgets()` 一起写进
+  `ModelConfig.thinking_token_budget_field` / `thinking_budgets`——后者只对声明了字段名的模型填，
+  其余模型仍是 `None`（不改变已序列化的配置形状）。
+- 设置项 `thinkingBudgets.{minimal,low,medium,high}`，默认 `[1024, 2048, 8192, 16384]`
+  （`DEFAULT_THINKING_BUDGETS`），逐档回落：只覆盖写了的档位，`0`/非法值用默认。
+- `ModelConfig::thinking_budget_for_level(level, ceiling)` 按 `min(budgets[level], ceiling - 1024)`
+  算预算、`xhigh`/`max` 折成 `high`、算出来 `<= 0` 时不发；`ceiling` 取 `max_tokens ?? model.max_tokens`。
+- `completions::apply_thinking_config()` 在启用档位时把预算写进 `ChatRequest.thinking_budget`，
+  `serialize_request_body()` 按 `thinking_token_budget_field` 落到请求体顶层；关闭档不发。
+- `assets/docs/settings.md` 的「模型与思考」表新增 `thinkingBudgets` 一行。
+- 用例：`settings_manager::tests::thinking_budgets_fall_back_per_level`、
+  `model_resolver::tests::thinking_token_budget_field_parses_into_model_config`、
+  `completions::tests::thinking_budget_is_sent_only_for_declared_models`。
 
 ---
 
@@ -309,13 +340,13 @@ pi 1.9.1 引入 Radius（付费推理接入），1.10.0 把默认模型改成 `d
 |---|---|
 | ai：`claudeCodeToolNames`（OAuth 下用具名工具而非 Claude Code 名字） | 第四节（prux 从不改名，`convert_anthropic_tools` 用原名字下发，等价于 `false`）✅ |
 | ai：新增 GPT-6.3 Astra（openai + openai-codex，价格/长上下文档/工具搜索） | 数据面已同步 ✅；openai-codex 部分见第四节 |
-| ai：修 Qwen Token Plan 带开关模型的 `off` 被钳到 `low`、toggle-only 模型无预算上限 | 2.2 ✅（数据）/ 🔧（客户端预算） |
+| ai：修 Qwen Token Plan 带开关模型的 `off` 被钳到 `low`、toggle-only 模型无预算上限 | 2.2 ✅ |
 | tui：非 ASCII 折行、截断、覆盖层合成快路径 | 第四节 |
 | tui：普通模式不再逐帧处理全部 transcript 行 | 第四节 |
 | tui：`visibleWidth` 宽度缓存（1.9.1） | 第四节 |
 | tui：流式 Markdown 增量重排版（1.9.1） | 第四节（prux 已有块级缓存 ✅） |
 | coding-agent：Radius 会员体系 / 默认模型切 `deepseek-v4.1-flash` / 去掉启动 intro | 3.2 ❌ |
-| coding-agent：系统提示新增 `model` 段 | 2.1 🆕 |
+| coding-agent：系统提示新增 `model` 段 | 2.1 ✅ |
 | coding-agent：导出页 header 计入全部 usage | 1.1 ✅ |
 | coding-agent：长 transcript 的 resize/重绘变慢 | 第四节 |
 | coding-agent：`pi update` 保留 Bun shebang | 第四节（prux 无 `pi update` 安装面，`update-check` 扩展只打印下载地址） |
@@ -326,7 +357,7 @@ pi 1.9.1 引入 Radius（付费推理接入），1.10.0 把默认模型改成 `d
 | coding-agent：破坏性——codemode `reachesTools` 返回空 | 3.1 ❌ |
 | coding-agent：新增 `registerPendingNamespace` / `getPendingNamespaces` | 3.1 ❌ |
 | coding-agent：codemode 脚本不再等 MCP 服务器就绪 | 3.1 ✅（prux 从不等） |
-| coding-agent：修 `model` 段在模型切换后仍写旧模型（扩展侧） | 2.1（移植时的注意项） |
+| coding-agent：修 `model` 段在模型切换后仍写旧模型（扩展侧） | 2.1 ✅（prux 切换模型即重建提示；扩展侧无对应面） |
 | coding-agent：修缓存未命中提示按服务端模型 id 比较 | 1.2 ✅ |
 | coding-agent：AGENTS.md 符号链接/大小写重复注入、扩展发现去重、编辑队列按归一路径取键 | 1.4 ✅（扩展发现那半条 ❌） |
 | codemode：pending namespaces、`comparableName` / `findToolNamed` / `pendingNamespaceOf` | 3.1 ❌ |

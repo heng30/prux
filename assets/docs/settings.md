@@ -32,6 +32,7 @@ prux 只有全局一个配置入口，项目级 `.prux/settings.json` 用于覆�
 | `defaultModel` | string | - | 启动模型 ID（同上自动写回）。优先级：`--provider`/`--model` > `PRUX_MODEL` > 本设置 > 内置默认模型 |
 | `defaultThinkingLevel` | string | - | 启动思考级别：`"off"`、`"minimal"`、`"low"`、`"medium"`、`"high"`、`"xhigh"`、`"max"`；超出模型支持范围会被钳制。Shift+Tab 循环或 `/thinking` 修改后自动写回 |
 | `enabledModels` | string[] | - | `Ctrl+P` 循环名单（同 `--models` 格式）；由 `/scoped-models` 面板 Ctrl+S 写入（`/model` 切到名单外模型时会自动追加该模型），缺失/空数组 = 全部启用 |
+| `thinkingBudgets` | object | `{"minimal":1024,"low":2048,"medium":8192,"high":16384}` | 各思考级别的思考 token 预算，只对不接受思考档位、只能开关思考的模型生效（如 qwen3.6/3.7 各套餐）：这类模型按当前级别发顶层 `thinking_budget`，并用 min（预算, 输出上限 − 1024）给正文回答留余量；缺失/小于等于 0 的档位用默认值，`xhigh`/`max` 折成 `high`，`off` 不发预算 |
 
 ### 界面与显示
 

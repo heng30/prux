@@ -47,6 +47,9 @@ pub const COMPACT_KEEP_RECENT_TIERS: [u32; 5] = [8000, 12000, 20000, 40000, 8000
 /// `/settings` Temperature 的可选档位；`default` 表示删除该键、回落到模型自身的采样参数。
 pub const TEMPERATURE_TIERS: [&str; 6] = ["default", "0", "0.2", "0.5", "0.7", "1"];
 
+/// settings.json `thinkingBudgets` 各档位默认值（minimal / low / medium / high）。
+pub const DEFAULT_THINKING_BUDGETS: [u32; 4] = [1024, 2048, 8192, 16384];
+
 /// 写盘时补进 `settings.json` 的 `$schema` 引用：编辑器据此提供补全与校验，
 /// 自身不读取该键（读取侧各 `read_settings_*` 都按具体键取值）。
 pub const SETTINGS_SCHEMA_URL: &str = "https://pi.dev/schemas/settings.schema.json";
@@ -1143,6 +1146,24 @@ pub fn read_settings_compact_keep_recent() -> u32 {
         })
         .map(|v| v as u32)
         .unwrap_or(DEFAULT_KEEP_RECENT_TOKENS)
+}
+
+/// settings.json: `thinkingBudgets.{minimal,low,medium,high}`，缺键/非法值回落默认档位。
+///
+/// 只对目录声明了 `compat.thinkingTokenBudgetField` 的模型生效（见
+/// [`crate::core::provider::ModelConfig::thinking_budget_for_level`]）。
+pub fn read_settings_thinking_budgets() -> [u32; 4] {
+    let v = settings_value();
+    let mut out = DEFAULT_THINKING_BUDGETS;
+    for (i, key) in ["minimal", "low", "medium", "high"].iter().enumerate() {
+        if let Some(n) = v.pointer(&format!("/thinkingBudgets/{key}"))
+            && let Some(n) = n.as_u64()
+            && n > 0
+        {
+            out[i] = n as u32;
+        }
+    }
+    out
 }
 
 /// `compaction.modelOverrides["<provider>/<modelId>"].<field>`。
@@ -2421,6 +2442,29 @@ mod tests {
                 settings_value().get("temperature").is_none(),
                 "删键而不是写 null"
             );
+
+            let _ = std::fs::remove_file(&path);
+        });
+    }
+
+    /// thinkingBudgets：缺键/非法值回落默认档位，写了哪个档位就只覆盖哪个档位。
+    #[test]
+    fn thinking_budgets_fall_back_per_level() {
+        with_temp_agent_dir(|| {
+            let path = agent_dir().join("settings.json");
+            let _ = std::fs::remove_file(&path);
+
+            assert_eq!(read_settings_thinking_budgets(), DEFAULT_THINKING_BUDGETS);
+
+            write_settings_value(
+                "thinkingBudgets",
+                json!({ "low": 4096, "high": 0, "bogus": 1 }),
+            )
+            .unwrap();
+            let budgets = read_settings_thinking_budgets();
+            assert_eq!(budgets[1], 4096, "写了就覆盖");
+            assert_eq!(budgets[3], DEFAULT_THINKING_BUDGETS[3], "0 视为非法值");
+            assert_eq!(budgets[0], DEFAULT_THINKING_BUDGETS[0], "没写的档位用默认");
 
             let _ = std::fs::remove_file(&path);
         });

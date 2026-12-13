@@ -83,6 +83,10 @@ struct ChatRequest {
     /// "auto" | "none"（provider-neutral）
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_choice: Option<String>,
+    /// 顶层思考预算；None 表示不发。
+    // 字段名由 `ModelConfig.thinking_token_budget_field` 决定，因此不直接序列化
+    #[serde(skip)]
+    thinking_budget: Option<u32>,
 }
 
 /// 跨协议 tool call id 归一化：responses 的 `call|item` 复合 id 重放到
@@ -854,6 +858,7 @@ fn build_chat_request(
         chat_template_kwargs: None,
         temperature,
         tool_choice: None,
+        thinking_budget: None,
     }
 }
 
@@ -877,6 +882,11 @@ fn apply_thinking_config(
     if !model.reasoning {
         return;
     }
+
+    // 声明了预算字段的模型（如只有开关的 qwen3.6/3.7）：启用档位时按档位发顶层预算，
+    // 关闭档不发（reasoning_effort 为 None）
+    request.thinking_budget = reasoning_effort
+        .and_then(|level| model.thinking_budget_for_level(level, request.max_tokens));
 
     // thinkingLevelMap 命中值；缺省回退到级别名
     let mapped = |level: &str| -> String {
@@ -1017,6 +1027,14 @@ fn serialize_request_body(
     })?;
     if let Some(mt) = request.max_tokens {
         v[&model.max_tokens_field] = json!(mt);
+    }
+
+    // 思考预算写到目录声明的顶层字段名（如 thinking_budget）
+    if let (Some(budget), Some(field)) = (
+        request.thinking_budget,
+        model.thinking_token_budget_field.as_deref(),
+    ) {
+        v[field] = json!(budget);
     }
 
     // samplingParams 全键合并进请求体（在 pi 自设字段之后，
@@ -1729,6 +1747,7 @@ mod tests {
             sampling_params_by_thinking_level: None,
             provider_routing: None,
             thinking_budgets: None,
+            thinking_token_budget_field: None,
         }
     }
 
@@ -2229,6 +2248,7 @@ mod tests {
             sampling_params_by_thinking_level: None,
             provider_routing: None,
             thinking_budgets: None,
+            thinking_token_budget_field: None,
         }
     }
     #[test]
@@ -2352,6 +2372,7 @@ mod tests {
             chat_template_kwargs: None,
             temperature: Some(0.7),
             tool_choice: None,
+            thinking_budget: None,
         };
         let body = serialize_request_body(&req, &m, None).unwrap();
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -2362,6 +2383,50 @@ mod tests {
         // routing → provider 字段（对齐 pi openRouterRouting）
         assert_eq!(v["provider"]["order"][0], "openai");
         assert_eq!(v["provider"]["allow_fallbacks"], false);
+    }
+
+    /// 声明的思考预算字段：启用档位按级别发顶层 `thinking_budget`，关闭档不发。
+    #[test]
+    fn thinking_budget_is_sent_only_for_declared_models() {
+        let mut m = copilot_model("x");
+        m.reasoning = true;
+        m.thinking_format = "qwen".into();
+        m.thinking_level_map = None;
+        m.thinking_budgets = Some(vec![1024, 2048, 8192, 16384]);
+        m.thinking_token_budget_field = Some("thinking_budget".into());
+        m.max_tokens = Some(65_536);
+
+        let body_of = |model: &ModelConfig, level: Option<&str>| {
+            let mut req = build_chat_request(
+                model,
+                &[json!({ "role": "user", "content": "hi" })],
+                &[],
+                None,
+                None,
+            );
+            apply_thinking_config(&mut req, model, level);
+            let body = serialize_request_body(&req, model, None).unwrap();
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+
+        let v = body_of(&m, Some("medium"));
+        assert_eq!(v["thinking_budget"], 8192);
+        assert_eq!(v["enable_thinking"], true);
+
+        // xhigh/max 折成 high
+        assert_eq!(body_of(&m, Some("xhigh"))["thinking_budget"], 16384);
+
+        // 关闭档不发预算
+        assert!(body_of(&m, None).get("thinking_budget").is_none());
+
+        // 输出上限太小、留不出正文额度时不发
+        m.max_tokens = Some(512);
+        assert!(body_of(&m, Some("high")).get("thinking_budget").is_none());
+
+        // 没声明字段名的模型不发
+        m.max_tokens = Some(65_536);
+        m.thinking_token_budget_field = None;
+        assert!(body_of(&m, Some("high")).get("thinking_budget").is_none());
     }
 
     /// 级别覆盖项按 pi 语义后写覆盖（含 temperature），目录 `samplingParams` 只补空键。
@@ -2383,6 +2448,7 @@ mod tests {
             chat_template_kwargs: None,
             temperature: Some(1.0),
             tool_choice: None,
+            thinking_budget: None,
         };
         let level = json!({ "temperature": 0.6, "top_k": 64 });
         let body = serialize_request_body(&req, &m, Some(&level)).unwrap();

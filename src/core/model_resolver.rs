@@ -565,6 +565,9 @@ pub struct ModelEntry {
     pub supports_mid_convo_effort: Option<bool>,
     /// compat.requiresToolsWithToolHistory：历史里有工具调用时仍发 `tools: []`；`None` 表示目录未声明。
     pub requires_tools_with_tool_history: Option<bool>,
+    /// compat.thinkingTokenBudgetField：请求体顶层承载思考预算的字段名（如 `thinking_budget`）；
+    /// `None` 表示该模型不接受预算字段、请求里不发。
+    pub thinking_token_budget_field: Option<String>,
 }
 
 /// 解析目录 `compat.allowedFallbackModels`：无 / 非数组 / 条目缺 `model` 时丢弃。
@@ -722,6 +725,7 @@ fn virtual_model_entry(definition: &VirtualModelDefinition) -> ModelEntry {
         supports_strict_mode: false,
         supports_mid_convo_effort: None,
         requires_tools_with_tool_history: None,
+        thinking_token_budget_field: None,
         cost: definition.cost.clone(),
         supports_developer_role: false,
         requires_reasoning_content_on_assistant_messages: false,
@@ -926,6 +930,17 @@ fn find_model_impl(provider: &str, model_id: &str, kind: Option<ModelType>) -> R
                 requires_tools_with_tool_history: compat
                     .get("requiresToolsWithToolHistory")
                     .and_then(|v| v.as_bool()),
+                thinking_token_budget_field: compat
+                    .get("thinkingTokenBudgetField")
+                    .and_then(|v| v.as_str())
+                    .map(|v| v.to_string())
+                    .or_else(|| {
+                        compat
+                            .get("supportsThinkingTokenBudget")
+                            .and_then(|v| v.as_bool())
+                            .filter(|on| *on)
+                            .map(|_| "thinking_token_budget".to_string())
+                    }),
                 thinking_level_map: m.get("thinkingLevelMap").and_then(|v| v.as_object()).map(
                     |obj| {
                         obj.iter()
@@ -1021,7 +1036,11 @@ pub fn model_config_from_entry(
         supports_mid_convo_effort: entry.supports_mid_convo_effort.unwrap_or(false),
         requires_tools_with_tool_history: entry.requires_tools_with_tool_history.unwrap_or(false),
         max_retry_delay_ms: None,
-        thinking_budgets: None,
+        thinking_budgets: entry
+            .thinking_token_budget_field
+            .as_ref()
+            .map(|_| settings_manager::read_settings_thinking_budgets().to_vec()),
+        thinking_token_budget_field: entry.thinking_token_budget_field.clone(),
     }
 }
 
@@ -2883,6 +2902,67 @@ mod tests {
         let _ = std::fs::remove_file(agent_dir().join("models.json"));
     }
 
+    /// `compat.thinkingTokenBudgetField` 进 ModelConfig：只有声明了字段名的模型才带预算档位，
+    /// 预算按级别取、给正文留 `MIN_ANSWER_TOKENS`，`xhigh`/`max` 折成 `high`。
+    #[test]
+    fn thinking_token_budget_field_parses_into_model_config() {
+        let _ad = crate::test_support::AgentDirGuard::temp();
+        test_dir();
+        let _ = std::fs::remove_file(agent_dir().join("models-store.json"));
+        write_models_json(json!({
+            "providers": {
+                "budget-demo": {
+                    "api": "openai-completions",
+                    "models": [
+                        {
+                            "id": "toggle-only",
+                            "reasoning": true,
+                            "maxTokens": 65536,
+                            "compat": {
+                                "thinkingFormat": "qwen",
+                                "thinkingTokenBudgetField": "thinking_budget"
+                            }
+                        },
+                        { "id": "no-budget", "reasoning": true }
+                    ]
+                }
+            }
+        }));
+
+        let cfg = configured_model("budget-demo", "toggle-only", None, None).unwrap();
+        assert_eq!(
+            cfg.thinking_token_budget_field.as_deref(),
+            Some("thinking_budget")
+        );
+        assert_eq!(
+            cfg.thinking_budgets,
+            Some(settings_manager::DEFAULT_THINKING_BUDGETS.to_vec())
+        );
+        assert_eq!(
+            cfg.thinking_budget_for_level("minimal", cfg.max_tokens),
+            Some(1024)
+        );
+        assert_eq!(
+            cfg.thinking_budget_for_level("high", cfg.max_tokens),
+            Some(16384)
+        );
+        // xhigh/max 折成 high
+        assert_eq!(
+            cfg.thinking_budget_for_level("max", cfg.max_tokens),
+            Some(16384)
+        );
+        // 输出上限压到 512：留不出正文额度 → 不发
+        assert_eq!(cfg.thinking_budget_for_level("high", Some(512)), None);
+
+        // 目录没声明字段名：不带预算
+        let plain = configured_model("budget-demo", "no-budget", None, None).unwrap();
+        assert!(plain.thinking_token_budget_field.is_none());
+        assert!(plain.thinking_budgets.is_none());
+        assert_eq!(plain.thinking_budget_for_level("high", Some(65_536)), None);
+
+        let _ = std::fs::remove_file(agent_dir().join("models.json"));
+    }
+
     /// 级别先按模型能力钳制再查覆盖项：低档位被声明为不支持时不能漏掉高档位的覆盖。
     #[test]
     fn sampling_params_for_level_uses_clamped_level() {
@@ -2912,6 +2992,7 @@ mod tests {
             supports_strict_mode: false,
             supports_mid_convo_effort: None,
             requires_tools_with_tool_history: None,
+            thinking_token_budget_field: None,
             cost: None,
             supports_developer_role: false,
             requires_reasoning_content_on_assistant_messages: false,

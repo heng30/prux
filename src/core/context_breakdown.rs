@@ -323,6 +323,7 @@ mod tests {
             }],
             custom_prompt: None,
             sections: Vec::new(),
+            model: None,
         };
         let prompt = crate::core::system_prompt::build_system_prompt(&options);
         // `<mcp_servers>` 只在有 codemode 暴露的服务器时出现，由 system_prompt 自己的用例覆盖

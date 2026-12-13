@@ -155,6 +155,7 @@ fn model_with_base(base_url: &str, api: &str) -> ModelConfig {
         sampling_params_by_thinking_level: None,
         provider_routing: None,
         thinking_budgets: None,
+        thinking_token_budget_field: None,
     }
 }
 
