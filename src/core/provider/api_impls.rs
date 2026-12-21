@@ -266,7 +266,10 @@ mod tests {
     /// 无归属（SDK 直接注册）的实现不会被 `unregister_owner` 清掉。
     #[test]
     fn standalone_impls_survive_owner_unregister() {
-        let _g = crate::test_support::AgentDirGuard::temp();
+        let _g = crate::test_support::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _ad = crate::test_support::AgentDirGuard::temp();
         register_image_apis(
             STANDALONE_OWNER,
             vec![RegisteredImageApi {
