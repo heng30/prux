@@ -280,22 +280,32 @@ pub fn handle_event(shared: &Rc<RefCell<App>>, event: Event) -> KeyAction {
     }
 }
 
-/// 归一 kitty 协议上报的私用区（PUA）码点：F1–F12 还原成 `F(n)`，其余 PUA 字符
-/// 不是文本，直接丢弃（返回 `None`）。非 PUA 按键原样返回。
+/// 归一 kitty 协议上报的私用区（PUA）码点：方向键等导航键与 F1–F12 还原成
+/// crossterm 的 `KeyCode`，其余 PUA 字符不是文本，直接丢弃（返回 `None`）。
+/// 非 PUA 按键原样返回。
 fn normalize_kitty_key(key: KeyEvent) -> Option<KeyEvent> {
     let KeyCode::Char(c) = key.code else {
         return Some(key);
     };
-    match c as u32 {
-        // kitty 的功能键私用区起点：U+E014 起依次对应 F1..F12
-        0xE014..=0xE01F => Some(KeyEvent {
-            code: KeyCode::F((c as u32 - 0xE014 + 1) as u8),
-            ..key
-        }),
+    let code = match c as u32 {
+        // kitty 功能键私用区：U+E004..=U+E00D 依次是 Insert..End（含四个方向键）
+        0xE004 => KeyCode::Insert,
+        0xE005 => KeyCode::Delete,
+        0xE006 => KeyCode::Left,
+        0xE007 => KeyCode::Right,
+        0xE008 => KeyCode::Up,
+        0xE009 => KeyCode::Down,
+        0xE00A => KeyCode::PageUp,
+        0xE00B => KeyCode::PageDown,
+        0xE00C => KeyCode::Home,
+        0xE00D => KeyCode::End,
+        // U+E014 起依次对应 F1..F12
+        0xE014..=0xE01F => KeyCode::F((c as u32 - 0xE014 + 1) as u8),
         // F13+ 的未映射码点、媒体键、修饰键：丢弃，避免落进编辑器
-        0xE000..=0xF8FF => None,
-        _ => Some(key),
-    }
+        0xE000..=0xF8FF => return None,
+        _ => return Some(key),
+    };
+    Some(KeyEvent { code, ..key })
 }
 
 /// 忙碌态按键：中断 / 退出 / 拦截需要锁 agent 的快捷键；Enter 入 steer 队列。
@@ -1045,6 +1055,26 @@ mod tests {
         let f12 = normalize_kitty_key(KeyEvent::new(KeyCode::Char('\u{e01f}'), KeyModifiers::NONE))
             .expect("F12 应被映射");
         assert_eq!(f12.code, KeyCode::F(12));
+
+        // 方向键等导航键同样在 kitty 私用区（U+E004..=U+E00D），必须还原，否则
+        // Alt+Up 取回排队消息等快捷键在 kitty/foot/ghostty 下直接失效
+        for (c, expected) in [
+            ('\u{e004}', KeyCode::Insert),
+            ('\u{e005}', KeyCode::Delete),
+            ('\u{e006}', KeyCode::Left),
+            ('\u{e007}', KeyCode::Right),
+            ('\u{e008}', KeyCode::Up),
+            ('\u{e009}', KeyCode::Down),
+            ('\u{e00a}', KeyCode::PageUp),
+            ('\u{e00b}', KeyCode::PageDown),
+            ('\u{e00c}', KeyCode::Home),
+            ('\u{e00d}', KeyCode::End),
+        ] {
+            let k = normalize_kitty_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT))
+                .expect("导航键应被映射");
+            assert_eq!(k.code, expected);
+            assert_eq!(k.modifiers, KeyModifiers::ALT);
+        }
 
         // 未映射的 PUA（媒体键 / F13+ 码点）：丢弃
         assert!(
