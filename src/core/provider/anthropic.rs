@@ -34,7 +34,8 @@ use crate::{
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::{Mutex, OnceLock};
 
 /// Anthropic API 版本头 `anthropic-version` 的值。
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -125,6 +126,308 @@ fn compat_supports_eager_input_streaming(model: &ModelConfig) -> bool {
         })
         .and_then(|v| v.as_bool())
         .unwrap_or(true)
+}
+
+/// 模型目录 `compat.supportsStrictTools`：Anthropic 严格工具 schema 能力（缺失默认 false）。
+fn compat_supports_strict_tools(model: &ModelConfig) -> bool {
+    model_resolver::compat_bool(
+        &model.provider,
+        &model.model_id,
+        "supportsStrictTools",
+        false,
+    )
+}
+
+/// 已被 Claude 拒绝过 strict 工具的会话集合（`HashSet` 去重 + `VecDeque` 按插入顺序淘汰，
+/// 上限 [`MAX_SESSIONS_WITH_REJECTED_STRICT_TOOLS`]，与 pi 同口径）。
+fn rejected_strict_sessions() -> &'static Mutex<(HashSet<String>, VecDeque<String>)> {
+    static REJECTED: OnceLock<Mutex<(HashSet<String>, VecDeque<String>)>> = OnceLock::new();
+    REJECTED.get_or_init(|| Mutex::new((HashSet::new(), VecDeque::new())))
+}
+
+/// 会话记录上限，防止从不清理的进程无限增长。
+const MAX_SESSIONS_WITH_REJECTED_STRICT_TOOLS: usize = 10_000;
+
+/// 记录该会话的 strict 工具已被 Claude 拒绝：之后的请求直接按非 strict 发送。
+fn mark_strict_tools_rejected(session_id: Option<&str>) {
+    let Some(session_id) = session_id else {
+        return;
+    };
+    let mut guard = rejected_strict_sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if guard.0.insert(session_id.to_string()) {
+        guard.1.push_back(session_id.to_string());
+        while guard.1.len() > MAX_SESSIONS_WITH_REJECTED_STRICT_TOOLS {
+            if let Some(oldest) = guard.1.pop_front() {
+                guard.0.remove(&oldest);
+            }
+        }
+    }
+}
+
+/// 该会话是否已有 strict 工具被拒记录。
+fn strict_tools_rejected(session_id: Option<&str>) -> bool {
+    let Some(session_id) = session_id else {
+        return false;
+    };
+    rejected_strict_sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .0
+        .contains(session_id)
+}
+
+/// Claude strict 工具 schema 不支持的通用 JSON Schema 关键字
+/// （见 https://platform.claude.com/docs/en/build-with-claude/structured-outputs#json-schema-limitations）。
+const STRICT_UNSUPPORTED_SCHEMA_KEYS: [&str; 16] = [
+    "$ref",
+    "$defs",
+    "definitions",
+    "allOf",
+    "oneOf",
+    "patternProperties",
+    "dependentSchemas",
+    "dependencies",
+    "unevaluatedProperties",
+    "propertyNames",
+    "contains",
+    "prefixItems",
+    "not",
+    "if",
+    "then",
+    "else",
+];
+
+/// Claude strict 工具 schema 不支持的数值/集合类关键字。
+const ANTHROPIC_STRICT_UNSUPPORTED_KEYWORDS: [&str; 11] = [
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+    "maxItems",
+    "uniqueItems",
+    "minContains",
+    "maxContains",
+    "minProperties",
+    "maxProperties",
+];
+
+/// Claude strict 工具 schema 允许的字符串 `format` 取值。
+const ANTHROPIC_STRICT_STRING_FORMATS: [&str; 10] = [
+    "date-time",
+    "time",
+    "date",
+    "duration",
+    "email",
+    "hostname",
+    "uri",
+    "ipv4",
+    "ipv6",
+    "uuid",
+];
+
+/// schema 的 `type` 是否包含指定类型（字符串或类型数组）。
+fn schema_type_has(obj: &serde_json::Map<String, Value>, wanted: &str) -> bool {
+    match obj.get("type") {
+        Some(Value::String(s)) => s == wanted,
+        Some(Value::Array(types)) => types.iter().any(|v| v.as_str() == Some(wanted)),
+        _ => false,
+    }
+}
+
+/// schema 是否允许 `null`（`type: null`、类型数组含 null、`const: null`、`enum` 含 null、
+/// 或 `anyOf` 中存在允许 null 的分支）。
+fn schema_allows_null(schema: &Value) -> bool {
+    let Some(obj) = schema.as_object() else {
+        return false;
+    };
+    if schema_type_has(obj, "null") {
+        return true;
+    }
+    if obj.get("const").is_some_and(Value::is_null) {
+        return true;
+    }
+    if let Some(Value::Array(values)) = obj.get("enum")
+        && values.iter().any(Value::is_null)
+    {
+        return true;
+    }
+    obj.get("anyOf")
+        .and_then(Value::as_array)
+        .is_some_and(|variants| variants.iter().any(schema_allows_null))
+}
+
+/// 是否为 object/array 这类结构化 schema（strict 的 `anyOf` 变体不允许嵌套结构化类型）。
+fn is_structured_schema(schema: &Value) -> bool {
+    let Some(obj) = schema.as_object() else {
+        return false;
+    };
+    schema_type_has(obj, "object")
+        || schema_type_has(obj, "array")
+        || obj.contains_key("properties")
+        || obj.contains_key("items")
+}
+
+/// 递归把 JSON Schema 收窄为 Claude strict 能接受的形态：
+/// 所有对象属性进 `required`、可选属性包 `anyOf: [schema, {type:null}]`、
+/// `additionalProperties: false`；遇到不支持的构造返回 `None`（该工具退回非 strict）。
+fn anthropic_strict_node(schema: &Value) -> Option<Value> {
+    let map = schema.as_object()?;
+    for (key, value) in map {
+        if STRICT_UNSUPPORTED_SCHEMA_KEYS.contains(&key.as_str())
+            || ANTHROPIC_STRICT_UNSUPPORTED_KEYWORDS.contains(&key.as_str())
+        {
+            return None;
+        }
+        if key == "minItems" && *value != json!(0) && *value != json!(1) {
+            return None;
+        }
+        if key == "format"
+            && !value
+                .as_str()
+                .is_some_and(|f| ANTHROPIC_STRICT_STRING_FORMATS.contains(&f))
+        {
+            return None;
+        }
+    }
+    if !map.contains_key("type") && !map.contains_key("anyOf") && !map.contains_key("enum") {
+        return None;
+    }
+    let mut out = map.clone();
+    if let Some(any_of) = map.get("anyOf") {
+        let variants = any_of.as_array()?;
+        if variants.is_empty() {
+            return None;
+        }
+        let mut strict_variants = Vec::with_capacity(variants.len());
+        for variant in variants {
+            if is_structured_schema(variant) {
+                return None;
+            }
+            strict_variants.push(anthropic_strict_node(variant)?);
+        }
+        out.insert("anyOf".into(), Value::Array(strict_variants));
+    }
+    if let Some(items) = map.get("items") {
+        if items.is_array() {
+            return None;
+        }
+        out.insert("items".into(), anthropic_strict_node(items)?);
+    }
+    let is_object = matches!(map.get("type"), Some(Value::String(s)) if s == "object");
+    if map.contains_key("properties") && !is_object {
+        return None;
+    }
+    if !is_object {
+        return Some(Value::Object(out));
+    }
+    if let Some(ap) = map.get("additionalProperties")
+        && *ap != Value::Bool(false)
+    {
+        return None;
+    }
+    let empty = serde_json::Map::new();
+    let props = match map.get("properties") {
+        Some(Value::Object(props)) => props,
+        Some(_) => return None,
+        None => &empty,
+    };
+    let required_names: HashSet<&str> = match map.get("required") {
+        None => HashSet::new(),
+        Some(Value::Array(values)) => {
+            let mut set = HashSet::new();
+            for value in values {
+                let Some(name) = value.as_str() else {
+                    return None;
+                };
+                if !props.contains_key(name) {
+                    return None;
+                }
+                set.insert(name);
+            }
+            set
+        }
+        Some(_) => return None,
+    };
+    let mut strict_props = serde_json::Map::new();
+    for (name, prop) in props {
+        let strict_prop = anthropic_strict_node(prop)?;
+        let value = if !required_names.contains(name.as_str()) && !schema_allows_null(prop) {
+            json!({ "anyOf": [strict_prop, { "type": "null" }] })
+        } else {
+            strict_prop
+        };
+        strict_props.insert(name.clone(), value);
+    }
+    out.insert("properties".into(), Value::Object(strict_props));
+    out.insert(
+        "required".into(),
+        Value::Array(props.keys().map(|k| Value::String(k.clone())).collect()),
+    );
+    out.insert("additionalProperties".into(), Value::Bool(false));
+    Some(Value::Object(out))
+}
+
+/// 把工具 schema 转成 Claude strict 形态；失败（不支持的构造）返回 None。
+fn make_strict_json_schema(schema: &Value) -> Option<Value> {
+    let out = anthropic_strict_node(schema)?;
+    if out.get("type").and_then(Value::as_str) != Some("object") {
+        return None;
+    }
+    Some(out)
+}
+
+/// 从 provider 错误消息判断是否为 strict 工具被拒，返回原因标识（与 pi `StrictToolRejectionReason` 同口径）。
+fn strict_tool_rejection_reason(message: &str) -> Option<&'static str> {
+    const LIMIT_MESSAGES: [&str; 3] = [
+        "The compiled grammar is too large",
+        "Too many strict tools (",
+        "Schemas contains too many parameters with union types (",
+    ];
+    const SCHEMA_MESSAGE: &str = "is not supported, because it is not a JSON Schema keyword";
+    if LIMIT_MESSAGES.iter().any(|m| message.contains(m)) {
+        return Some("strict_tool_limits_exceeded");
+    }
+    if message.contains(SCHEMA_MESSAGE) {
+        return Some("strict_tool_schema_unsupported");
+    }
+    None
+}
+
+/// 从 HTTP 400 响应体判断 strict 工具拒绝原因（只接受 `invalid_request_error`）。
+fn strict_tool_rejection_reason_from_body(body: &str) -> Option<&'static str> {
+    let Ok(v) = serde_json::from_str::<Value>(body) else {
+        return strict_tool_rejection_reason(body);
+    };
+    if let Some(kind) = v.pointer("/error/type").and_then(Value::as_str)
+        && kind != "invalid_request_error"
+    {
+        return None;
+    }
+    let message = v
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap_or(body);
+    strict_tool_rejection_reason(message)
+}
+
+/// 构造 Anthropic 旧版 `input_schema`：只保留根级基础字段与可被 `$ref` 引用的定义。
+fn legacy_anthropic_input_schema(parameters: &Value) -> Value {
+    let mut input_schema = json!({
+        "type": "object",
+        "properties": parameters.get("properties").cloned().unwrap_or(json!({})),
+        "required": parameters.get("required").cloned().unwrap_or(json!([])),
+    });
+    for key in ["$defs", "definitions", "$schema", "additionalProperties"] {
+        if let Some(value) = parameters.get(key)
+            && let Some(obj) = input_schema.as_object_mut()
+        {
+            obj.insert(key.to_string(), value.clone());
+        }
+    }
+    input_schema
 }
 
 /// 切换 prompt cache control 时长；
@@ -691,43 +994,64 @@ fn convert_anthropic_system_message(msg: &AgentMessage) -> Option<Value> {
     }))
 }
 
-/// 把 `(name, description, parameters)` 工具定义转为 anthropic tools 数组：
-/// `input_schema` 只取原 schema 的 properties/required，**外加** `$defs`/`definitions`
-/// （属性里的 `$ref` 靠它们解析，pi #9557），`eager_input_streaming` 逐工具透传，
-/// 并在最后一个工具上挂 `cache_control`（提示缓存断点）。
-/// 其余根关键字不进：Anthropic 对根级 `anyOf`/`oneOf`/`allOf` 直接 400。
+/// 把 `(name, description, parameters)` 工具定义转为 anthropic tools 数组。
+///
+/// `input_schema` 取原 schema 的 properties/required，**外加** `$defs`/`definitions`
+/// （属性里的 `$ref` 靠它们解析，pi #9557）与 `additionalProperties`/`$schema`；
+/// `eager_input_streaming` 逐工具透传，并在最后一个工具上挂 `cache_control`（提示缓存断点）。
+/// 模型 `compat.supportsStrictTools` 为真时，声明了 `constrainedSampling` 且 schema 能
+/// 收窄为 Claude strict 形态的工具发 `strict: true` 与完整严格 schema；
+/// 返回 `(tools, 是否实际发送了至少一个 strict 工具)`（后者用于 400 拒绝后的降级重试与
+/// `schema_enforcement_failed` 会话标记）。
 fn convert_anthropic_tools(
     tool_defs: &[(String, String, Value)],
     eager_input_streaming: bool,
-) -> Vec<Value> {
+    supports_strict_tools: bool,
+    disable_preferred_strict_tools: bool,
+) -> (Vec<Value>, bool) {
+    let mut has_preferred_strict_tools = false;
     let mut tools: Vec<Value> = tool_defs
         .iter()
         .map(|(name, description, parameters)| {
-            let mut input_schema = json!({
-                "type": "object",
-                "properties": parameters.get("properties").cloned().unwrap_or(json!({})),
-                "required": parameters.get("required").cloned().unwrap_or(json!([])),
-            });
-            for key in ["$defs", "definitions", "$schema", "additionalProperties"] {
-                if let Some(value) = parameters.get(key)
-                    && let Some(obj) = input_schema.as_object_mut()
-                {
-                    obj.insert(key.to_string(), value.clone());
-                }
+            let prefers_strict = super::completions::tool_has_constrained_sampling(name);
+            let strict_schema =
+                if prefers_strict && supports_strict_tools && !disable_preferred_strict_tools {
+                    make_strict_json_schema(parameters)
+                } else {
+                    None
+                };
+            let is_strict = strict_schema.is_some();
+            if is_strict {
+                has_preferred_strict_tools = true;
             }
-            json!({
+            let mut input_schema =
+                legacy_anthropic_input_schema(strict_schema.as_ref().unwrap_or(parameters));
+            if let Some(strict_schema) = strict_schema {
+                let mut merged = strict_schema.as_object().cloned().unwrap_or_default();
+                if let Some(legacy) = input_schema.as_object() {
+                    for (key, value) in legacy {
+                        merged.insert(key.clone(), value.clone());
+                    }
+                }
+                input_schema = Value::Object(merged);
+            }
+            let mut tool = json!({
                 "name": name,
                 "description": description,
                 "eager_input_streaming": eager_input_streaming,
                 "input_schema": input_schema
-            })
+            });
+            if is_strict {
+                tool["strict"] = json!(true);
+            }
+            tool
         })
         .collect();
 
     if let Some(last) = tools.last_mut() {
         last["cache_control"] = cache_control();
     }
-    tools
+    (tools, has_preferred_strict_tools)
 }
 
 /// Anthropic SSE 解析：按行累积，空行 flush 成 (event, data)
@@ -951,10 +1275,19 @@ struct AnthropicBuildConfig<'a> {
     tool_choice: Option<&'a str>,
     /// 启用「逐条消息 effort 标记」模式（`compat.supportsMidConvoEffort` 且思考未关闭）。
     mid_convo_effort: bool,
+    /// 模型声明 `compat.supportsStrictTools`，可发送 strict 工具 schema。
+    supports_strict_tools: bool,
+    /// 会话已拒绝过 / 本次刚被 400 拒绝：偏好 strict 的工具改发非 strict。
+    disable_preferred_strict_tools: bool,
 }
 
 /// 构建并序列化 anthropic 请求 body（system/messages/tools/thinking 等）。
-fn build_anthropic_body(model: &ModelConfig, cfg: AnthropicBuildConfig<'_>) -> Result<String> {
+/// 返回 `(body_json, 是否发送了 strict 工具)`。
+fn build_anthropic_body(
+    model: &ModelConfig,
+    cfg: AnthropicBuildConfig<'_>,
+) -> Result<(String, bool)> {
+    let mut has_preferred_strict_tools = false;
     let mut body_map = serde_json::Map::new();
     body_map.insert("model".into(), json!(model.model_id));
     body_map.insert(
@@ -978,13 +1311,14 @@ fn build_anthropic_body(model: &ModelConfig, cfg: AnthropicBuildConfig<'_>) -> R
     }
     body_map.insert("messages".into(), Value::Array(cfg.messages_wire));
     if !cfg.tools.is_empty() {
-        body_map.insert(
-            "tools".into(),
-            Value::Array(convert_anthropic_tools(
-                cfg.tools,
-                cfg.eager_input_streaming,
-            )),
+        let (tools, has_strict) = convert_anthropic_tools(
+            cfg.tools,
+            cfg.eager_input_streaming,
+            cfg.supports_strict_tools,
+            cfg.disable_preferred_strict_tools,
         );
+        has_preferred_strict_tools = has_strict;
+        body_map.insert("tools".into(), Value::Array(tools));
     }
 
     if let Some(tc) = cfg.tool_choice {
@@ -1061,10 +1395,11 @@ fn build_anthropic_body(model: &ModelConfig, cfg: AnthropicBuildConfig<'_>) -> R
         body_map.insert("temperature".into(), json!(t));
     }
 
-    serde_json::to_string(&body_map).map_err(|source| Error::Json {
+    let body = serde_json::to_string(&body_map).map_err(|source| Error::Json {
         context: "failed to serialize anthropic request".to_string(),
         source,
-    })
+    })?;
+    Ok((body, has_preferred_strict_tools))
 }
 
 /// 按模型能力钳制 thinking 级别；"off" 归一到 None。
@@ -1654,24 +1989,6 @@ pub(crate) async fn stream(
     let eager_input_streaming = compat_supports_eager_input_streaming(model);
     let use_fine_grained_beta = !tools.is_empty() && !eager_input_streaming;
 
-    let mut body_json = build_anthropic_body(
-        model,
-        AnthropicBuildConfig {
-            system_prompt: &effective_system_prompt,
-            messages_wire,
-            tools,
-            reasoning_effort: reasoning_effort.as_deref(),
-            thinking_enabled,
-            adaptive,
-            temperature,
-            supports_temperature,
-            eager_input_streaming,
-            max_tokens,
-            tool_choice,
-            mid_convo_effort,
-        },
-    )?;
-
     // beta 头：interleaved thinking（adaptive 不加）+ fine-grained tool streaming；
     // OAuth 订阅登录还需 Claude Code 身份 beta
     let mut betas: Vec<&str> = Vec::new();
@@ -1692,50 +2009,85 @@ pub(crate) async fn stream(
         betas.push("oauth-2025-04-20");
     }
 
-    apply_payload_hook(&mut body_json, on_payload.as_ref());
+    let supports_strict_tools = compat_supports_strict_tools(model);
+    let mut disable_preferred_strict_tools = strict_tools_rejected(model.session_id.as_deref());
+    let mut strict_fallback_reason: Option<&'static str> = None;
+    let (response, has_preferred_strict_tools) = loop {
+        let (mut body_json, has_preferred_strict_tools) = build_anthropic_body(
+            model,
+            AnthropicBuildConfig {
+                system_prompt: &effective_system_prompt,
+                messages_wire: messages_wire.clone(),
+                tools,
+                reasoning_effort: reasoning_effort.as_deref(),
+                thinking_enabled,
+                adaptive,
+                temperature,
+                supports_temperature,
+                eager_input_streaming,
+                max_tokens,
+                tool_choice,
+                mid_convo_effort,
+                supports_strict_tools,
+                disable_preferred_strict_tools,
+            },
+        )?;
+        apply_payload_hook(&mut body_json, on_payload.as_ref());
 
-    let response = send_with_retry(
-        || {
-            let mut rb = client
-                .post(endpoint(model))
-                .header("Content-Type", "application/json")
-                .header("anthropic-version", ANTHROPIC_VERSION)
-                .header("anthropic-dangerous-direct-browser-access", "true");
-            if !betas.is_empty() {
-                rb = rb.header("anthropic-beta", betas.join(","));
-            }
-            if is_oauth {
-                rb = rb
-                    .bearer_auth(&model.api_key)
-                    .header("user-agent", format!("claude-cli/{CLAUDE_CODE_VERSION}"))
-                    .header("x-app", "cli");
-            } else {
-                rb = rb.header("x-api-key", &model.api_key);
-            }
+        let response = send_with_retry(
+            || {
+                let mut rb = client
+                    .post(endpoint(model))
+                    .header("Content-Type", "application/json")
+                    .header("anthropic-version", ANTHROPIC_VERSION)
+                    .header("anthropic-dangerous-direct-browser-access", "true");
+                if !betas.is_empty() {
+                    rb = rb.header("anthropic-beta", betas.join(","));
+                }
+                if is_oauth {
+                    rb = rb
+                        .bearer_auth(&model.api_key)
+                        .header("user-agent", format!("claude-cli/{CLAUDE_CODE_VERSION}"))
+                        .header("x-app", "cli");
+                } else {
+                    rb = rb.header("x-api-key", &model.api_key);
+                }
 
-            // 会话亲和 + opencode 会话标识（规则见 provider::session_affinity_headers）
-            for (k, v) in provider_session_headers(model).into_iter().chain(
-                session_affinity_headers(model)
-                    .into_iter()
-                    .map(|(k, v)| (k.to_string(), v)),
-            ) {
-                rb = rb.header(k, v);
-            }
-            rb.body(body_json.clone())
-        },
-        DEFAULT_MAX_RETRIES,
-        model.max_retry_delay_ms,
-    )
-    .await?;
+                // 会话亲和 + opencode 会话标识（规则见 provider::session_affinity_headers）
+                for (k, v) in provider_session_headers(model).into_iter().chain(
+                    session_affinity_headers(model)
+                        .into_iter()
+                        .map(|(k, v)| (k.to_string(), v)),
+                ) {
+                    rb = rb.header(k, v);
+                }
+                rb.body(body_json.clone())
+            },
+            DEFAULT_MAX_RETRIES,
+            model.max_retry_delay_ms,
+        )
+        .await?;
 
-    let status = response.status();
-    if !status.is_success() {
-        let text = response.text().await.unwrap_or_default();
-        return Err(Error::ProviderStatus {
-            status,
-            body: truncate_for_error(&text),
-        });
-    }
+        let status = response.status();
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            if status.as_u16() == 400
+                && !disable_preferred_strict_tools
+                && has_preferred_strict_tools
+                && let Some(reason) = strict_tool_rejection_reason_from_body(&text)
+            {
+                disable_preferred_strict_tools = true;
+                mark_strict_tools_rejected(model.session_id.as_deref());
+                strict_fallback_reason = Some(reason);
+                continue;
+            }
+            return Err(Error::ProviderStatus {
+                status,
+                body: truncate_for_error(&text),
+            });
+        }
+        break (response, has_preferred_strict_tools);
+    };
 
     let mut stream = response.bytes_stream();
 
@@ -1760,6 +2112,7 @@ pub(crate) async fn stream(
     // 供应商原始流事件：无扩展订阅时零开销（一次流只查一次）
     let capture_stream_events = core::extensions::has_provider_stream_event_handlers();
 
+    let mut schema_enforcement_failed = false;
     let mut handle_events = |evs: Vec<(String, String)>| -> std::result::Result<(), Error> {
         for (ev_type, data) in evs {
             if ev_type == "error" {
@@ -1828,14 +2181,22 @@ pub(crate) async fn stream(
                 "content_block_stop" => {
                     handle_anthropic_content_block_stop(&ev, &mut slots, &mut finalized)
                 }
-                "message_delta" => handle_anthropic_message_delta(
-                    &ev,
-                    &mut stop_reason,
-                    &mut error_message,
-                    &mut usage,
-                    response_model.as_deref(),
-                    model,
-                )?,
+                "message_delta" => {
+                    if has_preferred_strict_tools
+                        && ev.pointer("/delta/stop_reason").and_then(Value::as_str)
+                            == Some("schema_enforcement_failed")
+                    {
+                        schema_enforcement_failed = true;
+                    }
+                    handle_anthropic_message_delta(
+                        &ev,
+                        &mut stop_reason,
+                        &mut error_message,
+                        &mut usage,
+                        response_model.as_deref(),
+                        model,
+                    )?
+                }
                 "message_stop" => {
                     saw_message_stop = true;
                 }
@@ -1861,6 +2222,9 @@ pub(crate) async fn stream(
     }
     handle_events(sse.finish())?;
 
+    if schema_enforcement_failed {
+        mark_strict_tools_rejected(model.session_id.as_deref());
+    }
     if saw_message_start && !saw_message_stop {
         return Err(Error::msg(format!(
             "Anthropic stream ended before message_stop (response_id={:?}, raw_tail={:?})",
@@ -1898,6 +2262,20 @@ pub(crate) async fn stream(
 
     if !citations.is_empty() {
         result.message.citations = Some(citations);
+    }
+
+    if strict_fallback_reason.is_some() || schema_enforcement_failed {
+        let mut diagnostics = result
+            .message
+            .diagnostics
+            .take()
+            .unwrap_or_else(|| json!({}));
+        if !diagnostics.is_object() {
+            diagnostics = json!({});
+        }
+        let reason = strict_fallback_reason.unwrap_or("schema_enforcement_failed");
+        diagnostics["anthropicStrictToolsFallback"] = json!({ "reason": reason });
+        result.message.diagnostics = Some(diagnostics);
     }
 
     attach_dropped_reasoning(&mut result.message, messages, model);
@@ -2106,7 +2484,8 @@ mod tests {
             "$defs": { "Query": { "type": "object" } },
             "definitions": { "Legacy": { "type": "string" } }
         });
-        let tools = convert_anthropic_tools(&[("t".into(), "d".into(), params)], false);
+        let (tools, _) =
+            convert_anthropic_tools(&[("t".into(), "d".into(), params)], false, false, false);
         let schema = &tools[0]["input_schema"];
         assert_eq!(schema["$defs"]["Query"]["type"], "object");
         assert_eq!(schema["definitions"]["Legacy"]["type"], "string");
@@ -2114,6 +2493,106 @@ mod tests {
         assert_eq!(schema["required"], json!(["q"]));
         // 根级其它关键字仍不下发（Anthropic 对根 anyOf/oneOf 直接 400）
         assert!(schema.get("anyOf").is_none());
+    }
+
+    /// strict 工具：仅当模型声明 compat.supportsStrictTools、工具声明 constrainedSampling
+    /// 且 schema 可收窄为 Claude strict 形态时发送 `strict: true`；其余退回旧版 schema。
+    #[test]
+    fn strict_tools_follow_compat_constrained_sampling_and_schema_safety() {
+        let params = json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string" },
+                "offset": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["path"]
+        });
+        let defs = vec![("read".to_string(), "read file".to_string(), params)];
+        // 模型支持 strict + 工具声明 constrainedSampling + schema 无 Anthropic 不允许的关键字
+        let (tools, has_strict) = convert_anthropic_tools(&defs, true, true, false);
+        assert!(!has_strict, "带 minimum 的 schema 不能发 strict");
+        assert!(tools[0].get("strict").is_none());
+
+        let safe = json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string" },
+                "limit": { "type": "integer" }
+            },
+            "required": ["path"]
+        });
+        let defs = vec![("read".to_string(), "read file".to_string(), safe)];
+        let (tools, has_strict) = convert_anthropic_tools(&defs, true, true, false);
+        assert!(has_strict);
+        assert_eq!(tools[0]["strict"], json!(true));
+        let schema = &tools[0]["input_schema"];
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["additionalProperties"], json!(false));
+        assert_eq!(schema["required"], json!(["path", "limit"]));
+        assert_eq!(
+            schema["properties"]["limit"],
+            json!({ "anyOf": [{ "type": "integer" }, { "type": "null" }] })
+        );
+
+        // 模型不支持或会话已拒绝时都不发 strict
+        let (tools, has_strict) = convert_anthropic_tools(&defs, true, false, false);
+        assert!(!has_strict);
+        assert!(tools[0].get("strict").is_none());
+        let (tools, has_strict) = convert_anthropic_tools(&defs, true, true, true);
+        assert!(!has_strict);
+        assert!(tools[0].get("strict").is_none());
+    }
+
+    /// strict 工具被拒的会话标记：只对带 session_id 的会话生效，
+    /// 同一会话后续请求据此降级为非 strict。
+    #[test]
+    fn rejected_strict_sessions_are_tracked_per_session() {
+        let session = "strict-session-test-1";
+        assert!(!strict_tools_rejected(Some(session)));
+        assert!(!strict_tools_rejected(None));
+        mark_strict_tools_rejected(Some(session));
+        assert!(strict_tools_rejected(Some(session)));
+        assert!(!strict_tools_rejected(Some("strict-session-test-2")));
+        // 无 session id 时不做记录（保持 stateless）
+        mark_strict_tools_rejected(None);
+        assert!(!strict_tools_rejected(None));
+    }
+
+    #[test]
+    fn strict_tool_rejection_reason_maps_provider_messages() {
+        assert_eq!(
+            strict_tool_rejection_reason("The compiled grammar is too large for this request"),
+            Some("strict_tool_limits_exceeded")
+        );
+        assert_eq!(
+            strict_tool_rejection_reason("Too many strict tools (21)"),
+            Some("strict_tool_limits_exceeded")
+        );
+        assert_eq!(
+            strict_tool_rejection_reason(
+                "tools.0.input_schema: property 'x' is not supported, because it is not a JSON Schema keyword. Remove it."
+            ),
+            Some("strict_tool_schema_unsupported")
+        );
+        assert_eq!(strict_tool_rejection_reason("some unrelated error"), None);
+        let body = json!({
+            "type": "error",
+            "error": {
+                "type": "invalid_request_error",
+                "message": "Too many strict tools (21)"
+            }
+        })
+        .to_string();
+        assert_eq!(
+            strict_tool_rejection_reason_from_body(&body),
+            Some("strict_tool_limits_exceeded")
+        );
+        let other = json!({
+            "type": "error",
+            "error": { "type": "overloaded_error", "message": "Too many strict tools (21)" }
+        })
+        .to_string();
+        assert_eq!(strict_tool_rejection_reason_from_body(&other), None);
     }
 
     #[test]
@@ -2674,6 +3153,8 @@ mod tests {
             max_tokens: Some(100),
             mid_convo_effort: false,
             tool_choice: None,
+            supports_strict_tools: false,
+            disable_preferred_strict_tools: false,
         }
     }
 
@@ -2681,12 +3162,13 @@ mod tests {
     fn body_carries_server_side_fallbacks() {
         let msgs = vec![json!({ "role": "user", "content": [{"type":"text","text":"hi"}] })];
 
-        let body = build_anthropic_body(&model_with_fallbacks(), body_config(&msgs)).unwrap();
+        let (body, _) = build_anthropic_body(&model_with_fallbacks(), body_config(&msgs)).unwrap();
         let v: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["fallbacks"], json!([{ "model": "fallback-model" }]));
 
         // 无 compat.allowedFallbackModels：不带该字段
-        let body = build_anthropic_body(&model("claude-sonnet-4-5"), body_config(&msgs)).unwrap();
+        let (body, _) =
+            build_anthropic_body(&model("claude-sonnet-4-5"), body_config(&msgs)).unwrap();
         let v: Value = serde_json::from_str(&body).unwrap();
         assert!(v.get("fallbacks").is_none());
     }

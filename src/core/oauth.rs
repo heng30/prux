@@ -193,6 +193,8 @@ pub struct CallbackServer {
     path: String,
     /// 是否强制校验 state 参数（false 用于 OpenRouter）
     require_state: bool,
+    /// 覆盖成功回跳页的 HTML；None 用通用 [`success_html`]（OpenAI ChatGPT 用专用文案）
+    success_page: Option<String>,
 }
 
 impl CallbackServer {
@@ -225,6 +227,7 @@ impl CallbackServer {
             settled: false,
             path: path.to_string(),
             require_state,
+            success_page: None,
         })
     }
 
@@ -241,6 +244,12 @@ impl CallbackServer {
     /// 主动关闭监听（登录结束/取消时）；TcpListener 随自身 drop 释放端口
     pub fn shutdown(&mut self) {
         self.settled = true;
+    }
+
+    /// 覆盖合法回调时展示的浏览器成功页（链式）。
+    pub fn with_success_page(mut self, html: String) -> Self {
+        self.success_page = Some(html);
+        self
     }
 }
 
@@ -335,7 +344,7 @@ pub fn poll_callback(
             state,
             client_id: params.get("client_id").cloned(),
         };
-        let body = success_html();
+        let body = server.success_page.clone().unwrap_or_else(success_html);
         write_sync_http(&mut socket, 200, &body);
         server.settled = true;
         return Some(Ok(result));
@@ -385,6 +394,11 @@ pub fn success_html() -> String {
         "You can close this window and return to the terminal.",
         None,
     )
+}
+
+/// 指定正文的登录成功页（标题与通用页一致，用于 provider 专用文案）。
+pub fn success_html_with_message(message: &str) -> String {
+    oauth_html("Login complete", "Login complete", message, None)
 }
 
 /// 登录失败页。`message` 为失败原因，`details` 为可选细节。
@@ -934,6 +948,28 @@ mod callback_tests {
         let resp = t.join().unwrap();
         assert!(resp.contains("200 OK"));
         assert!(resp.contains("Login complete"));
+        drop(server);
+    }
+
+    #[test]
+    fn callback_uses_provider_success_page_when_set() {
+        let _g = port_lock();
+        let Ok(server) = CallbackServer::bind(0) else {
+            eprintln!("skip: callback port occupied");
+            return;
+        };
+        let mut server = server.with_success_page(success_html_with_message(
+            "Signed in to ChatGPT. You may now close this page.",
+        ));
+        let port = server.port();
+        let t = hit_async(port, "/callback?code=abc&state=xyz");
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let cr = poll_callback(&mut server)
+            .expect("valid callback should settle")
+            .expect("no error");
+        assert_eq!(cr.code, "abc");
+        let resp = t.join().unwrap();
+        assert!(resp.contains("Signed in to ChatGPT"));
         drop(server);
     }
 

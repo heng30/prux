@@ -760,13 +760,29 @@ fn collect_visible_lines(
     // 末尾内容缩减则反之。因此 scroll>0 时按 total 增减同步调整 scroll 抵消位移。
     let total = hist.total + stream_lines.len();
     let max_scroll = total.saturating_sub(msg_area);
+    let new_text_width = if needs_scrollbar {
+        width.saturating_sub(1).max(1)
+    } else {
+        width
+    };
+    let width_changed = app.mouse.view_width != 0 && app.mouse.view_width != new_text_width;
+    let resize_anchor = if width_changed && app.scroll > 0 {
+        find_resize_anchor_start(&app.mouse.visible, &hist, &stream_lines, max_scroll)
+    } else {
+        None
+    };
     app.max_scroll = max_scroll;
     if app.scroll > 0 {
-        let prev_total = app.last_render_total;
-        if total > prev_total {
-            app.scroll = app.scroll.saturating_add(total - prev_total);
+        if let Some(new_start) = resize_anchor {
+            // 宽度变化重排后按旧视口顶部可见行重新定位，避免保留旧行号导致内容跳走
+            app.scroll = max_scroll.saturating_sub(new_start);
         } else {
-            app.scroll = app.scroll.saturating_sub(prev_total - total);
+            let prev_total = app.last_render_total;
+            if total > prev_total {
+                app.scroll = app.scroll.saturating_add(total - prev_total);
+            } else {
+                app.scroll = app.scroll.saturating_sub(prev_total - total);
+            }
         }
     }
     app.last_render_total = total;
@@ -894,6 +910,91 @@ fn collect_visible_lines(
         links,
         images,
     )
+}
+
+/// 宽度变化重排后，在本次渲染内容中按旧视口顶部可见行寻找锚点，返回新的视口 start（内容全局行）。
+///
+/// 以旧可见区第一行非空文本为锚点：精确相等优先，其次取公共前缀足够长的换行片段；
+/// 找不到（例如该行内容已被流式清空）返回 None，由调用方退回按总行数差值补偿 scroll。
+fn find_resize_anchor_start(
+    old_visible: &[String],
+    hist: &messages::HistoryRender,
+    stream_lines: &[Line<'static>],
+    max_scroll: usize,
+) -> Option<usize> {
+    let (anchor_row, anchor) = old_visible.iter().enumerate().find_map(|(row, text)| {
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then_some((row, trimmed))
+    })?;
+
+    let match_score = |new_line: &str| -> Option<usize> {
+        let new_line = new_line.trim();
+        if new_line.is_empty() {
+            return None;
+        }
+        if new_line == anchor {
+            return Some(anchor.chars().count() + 1);
+        }
+        let common = anchor
+            .chars()
+            .zip(new_line.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let min_len = anchor.chars().count().min(new_line.chars().count());
+        // 至少 4 个字符且覆盖较短行前 8 个字符（短行则全等），避免空行/符号误命中
+        let need = min_len.min(8);
+        (need >= 4 && common >= need).then_some(common)
+    };
+
+    let mut best: Option<(usize, usize)> = None;
+    let mut consider = |global: usize, text: &str| {
+        if let Some(score) = match_score(text)
+            && best.map_or(true, |(best_score, _)| score > best_score)
+        {
+            best = Some((score, global));
+        }
+    };
+
+    let stream_len = stream_lines.len();
+    let stream_anchor = hist
+        .anchor_end
+        .filter(|anchor_line| stream_len > 0 && *anchor_line <= hist.total);
+    if let Some(anchor_line) = stream_anchor {
+        let mut placed = false;
+        for (seg_start, lines, _) in &hist.segments {
+            if !placed && *seg_start >= anchor_line {
+                for (i, line) in stream_lines.iter().enumerate() {
+                    consider(anchor_line + i, &line_text(line));
+                }
+                placed = true;
+            }
+            let base = if *seg_start >= anchor_line {
+                *seg_start + stream_len
+            } else {
+                *seg_start
+            };
+            for (i, line) in lines.iter().enumerate() {
+                consider(base + i, &line_text(line));
+            }
+        }
+        if !placed {
+            for (i, line) in stream_lines.iter().enumerate() {
+                consider(anchor_line + i, &line_text(line));
+            }
+        }
+    } else {
+        for (seg_start, lines, _) in &hist.segments {
+            for (i, line) in lines.iter().enumerate() {
+                consider(*seg_start + i, &line_text(line));
+            }
+        }
+        for (i, line) in stream_lines.iter().enumerate() {
+            consider(hist.total + i, &line_text(line));
+        }
+    }
+
+    let (_, matched) = best?;
+    Some(matched.saturating_sub(anchor_row).min(max_scroll))
 }
 
 /// 渲染右侧滚动条并记录 thumb 相对区间（鼠标拖动比例用）。
@@ -1516,6 +1617,122 @@ mod tests {
             row(8)
         );
         assert!(row(9).contains("model · cwd"), "底栏在最下: {:?}", row(9));
+    }
+
+    /// 覆盖层打开时切换主题再关闭/重开：颜色必须跟随当前主题，不能残留旧色。
+    #[test]
+    fn overlay_render_follows_theme_switch_and_reopen() {
+        use crate::core::extensions::{DockSpan, OverlaySize, OverlayView};
+        use ratatui::backend::TestBackend;
+
+        let view = || OverlayView {
+            title: "Viewer".to_string(),
+            lines: vec![vec![DockSpan::plain("transcript")]],
+            size: OverlaySize::Fullscreen,
+            ..OverlayView::inline("Viewer", Vec::new(), 10)
+        };
+        let find_v_style = |terminal: &ratatui::Terminal<TestBackend>| {
+            let buf = terminal.backend().buffer();
+            (0..10u16).find_map(|y| {
+                (0..40u16).find_map(|x| {
+                    let cell = buf.cell((x, y))?;
+                    cell.symbol().contains('V').then(|| cell.style().fg)
+                })
+            })
+        };
+
+        let mut app = App::new();
+        app.theme = Theme::load("dark");
+        crate::modes::tui::overlay::open(&mut app, 1, view());
+        let area = Rect::new(0, 0, 40, 10);
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(40, 10)).unwrap();
+        terminal
+            .draw(|f| render_fullscreen_overlay(f, area, &mut app, &[], &[]))
+            .unwrap();
+        let dark_fg = find_v_style(&terminal).expect("覆盖层标题应渲染在首行");
+
+        // 模拟主题切换（/theme 或 reload）：覆盖层重绘须用新主题色
+        let mut other = app.theme.clone();
+        other
+            .vars
+            .insert("accent".to_string(), "#ff0000".to_string());
+        app.theme = other;
+        terminal
+            .draw(|f| render_fullscreen_overlay(f, area, &mut app, &[], &[]))
+            .unwrap();
+        let switched_fg = find_v_style(&terminal).expect("覆盖层标题应渲染在首行");
+        assert_ne!(dark_fg, switched_fg, "切换主题后覆盖层标题颜色应更新");
+
+        // 关闭后重开：沿用当前主题，不回到旧主题颜色
+        crate::modes::tui::overlay::close(&mut app);
+        crate::modes::tui::overlay::open(&mut app, 1, view());
+        terminal
+            .draw(|f| render_fullscreen_overlay(f, area, &mut app, &[], &[]))
+            .unwrap();
+        assert_eq!(
+            find_v_style(&terminal),
+            Some(switched_fg),
+            "重开覆盖层应继续使用当前主题颜色"
+        );
+    }
+
+    /// 长 transcript 滚到中部后改窄/改宽：视口顶部同一内容行必须锚定在原屏幕行。
+    #[test]
+    fn resize_keeps_visible_anchor_in_long_transcript() {
+        use ratatui::backend::TestBackend;
+
+        let mut app = App::new();
+        for i in 0..40 {
+            app.messages
+                .push(crate::core::provider::AgentMessage::user_text(&format!(
+                    "msg {i:02} unique{i:02} {}",
+                    "text ".repeat(12)
+                )));
+        }
+        let mut wide = ratatui::Terminal::new(TestBackend::new(80, 14)).unwrap();
+        wide.draw(|f| render_frame(f, &mut app)).unwrap();
+        assert!(app.max_scroll > 0, "内容应超出视口");
+        app.scroll = app.max_scroll / 2;
+        wide.draw(|f| render_frame(f, &mut app)).unwrap();
+
+        let (row, marker) = app
+            .mouse
+            .visible
+            .iter()
+            .enumerate()
+            .find_map(|(row, text)| {
+                let text = text.trim();
+                let marker = text
+                    .split_whitespace()
+                    .find(|w| w.starts_with("unique"))?
+                    .to_string();
+                Some((row, marker))
+            })
+            .expect("中部视口应能看到带唯一标记的正文");
+
+        // 改窄：重排后标记所在行仍应停在原屏幕行
+        let mut narrow = ratatui::Terminal::new(TestBackend::new(60, 14)).unwrap();
+        narrow.draw(|f| render_frame(f, &mut app)).unwrap();
+        let narrow_row = app
+            .mouse
+            .visible
+            .iter()
+            .position(|line| line.contains(&marker));
+        assert_eq!(
+            narrow_row,
+            Some(row),
+            "改窄后视口顶部锚点不应跳走: {marker}"
+        );
+
+        // 再改宽：锚点仍保持在原屏幕行
+        let mut wide_again = ratatui::Terminal::new(TestBackend::new(80, 14)).unwrap();
+        wide_again.draw(|f| render_frame(f, &mut app)).unwrap();
+        let wide_row = app
+            .mouse
+            .visible
+            .iter()
+            .position(|line| line.contains(&marker));
+        assert_eq!(wide_row, Some(row), "改宽后视口顶部锚点不应跳走: {marker}");
     }
 
     #[test]

@@ -707,9 +707,10 @@ changelog（中英两节、一个功能一条）后再验证 `cargo check`。
 
 - 1.1 🔧→✅ Gemini `compat.thinkingConfig` / `requiresToolCallId` / `supportsStrictMode`
   接入 `google.rs`（新增 `model_resolver::compat_field`）；目录数据已同步。
-- 1.2 🔧→✅（可做部分）Anthropic `schema_enforcement_failed` 映射为可重试错误并加入
-  `RETRYABLE`；prux 的 Anthropic 适配器从不发 strict 标记，所以「首次严格 schema 被拒 →
-  改发非严格」这半条无触发路径，结构性不适用。
+- 1.2 🔧→✅ Anthropic strict 工具：模型目录声明 `compat.supportsStrictTools` 时，按
+  `constrainedSampling` 与 schema 可严格化逐工具发送 `strict: true`；400 strict 拒绝会标记
+  会话并立刻按非 strict 重试，`schema_enforcement_failed` 保留为可重试错误并同样标记会话
+  （测试见 `anthropic.rs` 单测与 `mock_tests.rs`）。
 - 1.4 🔧→✅ `models.json` 的 `modelOverrides.headers` 改为在 models 条目 headers 之后应用。
 - 1.7 🔧→✅ `model_refresh` 增加按 provider 的刷新代次，旧刷新在写回前被丢弃。
 - 1.8 🔧→✅ 文件工具去掉 Unicode 空格归一与 `@` 剥离，改为原样路径 + 变体查找
@@ -718,7 +719,9 @@ changelog（中英两节、一个功能一条）后再验证 `cargo check`。
   开头路径按规则加引号。
 - 1.10 🔧→✅ `read` 图片结果写出命中文件名。
 - 1.11 🔧→✅ PowerShell 遥测环境变量 + shell 查找缓存/失效重查。
-- 1.12 🔧→✅ `codemode` 直调 script-only 工具错误文案；描述补 Node/browser API 说明。
+- 1.12 🔧→✅ `codemode` 直调 script-only 工具错误文案；扩展可经
+  `Extension::direct_call_error(name, loadout)` 自定义该文案，Agent 组装与 `prepare_loadout`
+  同口径的 `ToolLoadout` 传入；描述补 Node/browser API 说明。
 - 1.13 🔧→✅ 思考级别描述去掉 token 估算文案。
 - 1.17 🔧→✅ Markdown 文件链接按会话 cwd 解析为 `file://`、去行号后缀，不可打开链接
   退化为纯文本 + 目标。
@@ -727,25 +730,27 @@ changelog（中英两节、一个功能一条）后再验证 `cargo check`。
 - 2.2 🔧→✅ 新模型数据已同步；`google-ai-ultra` 默认模型设为 `gemini-helium`。
 - 2.3 🔧→✅ 新增 `markdown.showLinkUrls` 设置（`/settings`、`settings.json`、TUI/GUI
   渲染）：默认不显示可点击链接目标，开启后在链接文本后追加目标；不可打开链接仍附目标。
-- 2.4 🔧→✅ OAuth 回调落地页增加 `prefers-color-scheme: light` 配色；回调端口占用回退
-  已存在（Anthropic 先试固定端口再取随机端口，OpenAI ChatGPT 的 1455 按设计报错）。
+- 2.4 🔧→✅ OAuth 回调落地页增加 `prefers-color-scheme: light` 配色；ChatGPT 登录成功页
+  文案改为「Signed in to ChatGPT」；回调端口占用回退已存在（Anthropic 先试固定端口再取随机
+  端口，OpenAI ChatGPT 的 1455 按设计报错）。
+- 1.3 🔧→✅ 退出阶段新增 `begin_oauth_shutdown()` 闸门：进入退出后禁止再启动新刷新任务，
+  随后才 `flush_oauth_refreshes`；TUI/GUI/RPC/ACP 退出路径均接入，并用独立集成测试
+  `tests/oauth_shutdown.rs` 覆盖。
 
 **明确不适用/已满足，跳过（不再列为待修）**：
 
-- 1.3 ✅ prux 的 OAuth 刷新是进程级全局任务，`auth.rs:732` 计数在途刷新，TUI/GUI/RPC/ACP
-  退出时都已 `flush_oauth_refreshes`，没有按会话的 `ModelRuntime` 可 dispose；`auth check`
-  默认刷新过期 OAuth 是已文档化的显式命令行为（`--no-refresh` 可关），与自动模型列表检查
-  路径无关。
 - 1.5 ❌ prux 按模型 `api` 串直接分派，没有 `Provider` 对象与按 provider 模型列表选实现的
   路由；模型类型错配已在入口报错，`chatApis/classifierApis/imageApis` 无对应结构。
 - 1.6 ❌ 无 Radius provider/会员/网关体系；`/share radius` 仅占位报错。
 - 1.14 ❌ prux TUI 对话记录是追加式时间线，压缩不会清空历史记录后从保留消息重绘，因此不存在
   pi 的「压缩后旧消息消失且无提示」视图状态；摘要块已有自己的展开/折叠提示，跳过新增顶部框。
 - 1.15 ✅/❌ 消息缓存按主题指纹/宽度/展开态失效（`cache_theme_fp`、`msg_cache`），自渲染
-  工具行命中缓存复用；footer 由事件计数维护、不逐帧遍历 session 条目；mermaid 走块级缓存与
-  pulldown-cmark 事件缓存，无 pi 的逐帧 Mermaid 词法扫描。无对应性能缺陷，跳过。
+  工具行命中缓存复用；新增覆盖层 `MessageCache` 主题切换重建与 overlay 切主题/重开颜色测试；
+  footer 由事件计数维护、不逐帧遍历 session 条目；mermaid 走块级缓存与 pulldown-cmark 事件
+  缓存，无 pi 的逐帧 Mermaid 词法扫描。无对应性能缺陷，跳过。
 - 1.16 ✅/❌ prux 编辑器 undo 栈已限制 200 条；消息渲染有块级/消息级缓存；流式/长提示词
   性能是 pi TS 实现专属调度问题，prux 架构不同，无同一缺陷，跳过（需要另做 benchmark 才谈
-  优化）。resize 时 `render.rs:765` 已按 `last_render_total` 差值同步 `scroll` 锚定视口。
+  优化）。宽度变化时按旧视口顶部可见行文本锚定 `scroll`（`find_resize_anchor_start`），新增
+  `resize_keeps_visible_anchor_in_long_transcript` 覆盖改窄/改宽不跳走。
 - 1.18 ✅ prux 的 `Ctrl+G` 外部编辑器返回后置 `full_redraw=true`，下一帧
   `terminal.clear()` 全量清屏重绘（prux 全程备用屏，没有 inline rollback）。

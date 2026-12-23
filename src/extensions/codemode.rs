@@ -172,6 +172,19 @@ impl Extension for Codemode {
         true
     }
 
+    /// 模型直接调用一个只能由脚本触达的工具（未声明的 MCP / 延迟工具）时给出指引文案。
+    fn direct_call_error(&self, name: &str, loadout: &ToolLoadout) -> Option<String> {
+        if loadout.declared.iter().any(|t| t.name == name) {
+            return None;
+        }
+        if !loadout.callable.iter().any(|t| t.name == name) {
+            return None;
+        }
+        Some(format!(
+            "Tool {name} is not available as a direct tool call: call it from a codemode script, as `await tools.{name}(args)`"
+        ))
+    }
+
     /// 按当前装载改写模型看到的声明：`codemode.mode = on` 时给可调工具补脚本调用样例，
     /// `only` 时把它们的声明从请求里摘掉（改由 `codemode` 的描述列全）。
     fn prepare_loadout(&self, loadout: &ToolLoadout) -> ToolLoadoutChanges {

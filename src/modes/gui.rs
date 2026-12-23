@@ -164,6 +164,7 @@ pub fn run(startup: Startup, rt: &Handle) {
         tokio::time::timeout(Duration::from_secs(3), mcp::shutdown_all()).await
     });
 
-    // 退出前等在途 OAuth 刷新落盘（与 TUI / ACP 同一条理由）
+    // 退出前等在途 OAuth 刷新落盘（与 TUI / ACP 同一条理由）；先禁止新刷新再等
+    core::auth::begin_oauth_shutdown();
     rt.block_on(core::auth::flush_oauth_refreshes(Duration::from_secs(5)));
 }

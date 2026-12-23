@@ -618,20 +618,14 @@ fn find_extension_tool(name: &str) -> Option<ExtensionTool> {
         .find_map(|ext| ext.tools().into_iter().find(|t| t.name == name))
 }
 
-/// 模型直接调用一个「只由 codemode 脚本可达」的工具时的错误文案：
-/// 工具存在但不在本次直接调用集合（codemode 暴露的 MCP 工具、未加载的 deferred 工具等）。
-fn missing_tool_direct_call_error(name: &str) -> String {
-    if core::extensions::is_extension_enabled(codemode::TOOL_NAME)
-        && let Some(tool) = find_extension_tool(name)
-        && matches!(
-            tool.exposure,
-            ToolExposure::Codemode | ToolExposure::Deferred | ToolExposure::Hidden
-        )
-        && !(tool.exposure == ToolExposure::Deferred && is_deferred_tool_activated(name))
-    {
-        return format!(
-            "Tool {name} is not available as a direct tool call: call it from a codemode script, as `await tools.{name}(args)`"
-        );
+/// 模型直接调用一个本次未声明的工具时的错误文案：依次询问已启用扩展的
+/// [`Extension::direct_call_error`]（如 codemode 解释只能脚本调用的工具），
+/// 全部返回 `None` 时回默认 `Tool {name} not found`。
+fn missing_tool_direct_call_error(name: &str, loadout: &ToolLoadout) -> String {
+    for ext in core::extensions::registered() {
+        if let Some(error) = ext.direct_call_error(name, loadout) {
+            return error;
+        }
     }
     format!("Tool {} not found", name)
 }
@@ -981,6 +975,47 @@ impl Agent {
             None,
             entries,
         )
+    }
+
+    /// 组装「直接调用未声明工具」错误文案所需的装载信息（`direct_call_error` 入参）。
+    ///
+    /// `declared` 是本次真正激活的工具体（含 `prepare_loadout` 隐藏声明的工具）；
+    /// `callable` 再并上所有 `codemode` / `deferred` 扩展工具（无论延迟工具是否已激活），
+    /// 与 pi 的 `ToolLoadout` 口径一致。
+    fn direct_call_loadout(&self) -> ToolLoadout {
+        let builtin_names = tools::all_tool_names();
+        let filtered: Vec<ExtensionTool> = core::extensions::registered()
+            .iter()
+            .flat_map(|ext| ext.filter_extension_tools(ext.tools()))
+            .collect();
+        let declared: Vec<ExtensionTool> = self
+            .tools
+            .iter()
+            .map(|(name, description, parameters)| {
+                if builtin_names.iter().any(|b| b == name) {
+                    builtin_tool_descriptor(name, description, parameters)
+                } else {
+                    filtered
+                        .iter()
+                        .find(|t| t.name == *name)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            ExtensionTool::simple(name, description, parameters.clone(), "")
+                        })
+                }
+            })
+            .collect();
+        let mut callable = declared.clone();
+        for tool in filtered {
+            if matches!(
+                tool.exposure,
+                ToolExposure::Codemode | ToolExposure::Deferred
+            ) && !callable.iter().any(|t| t.name == tool.name)
+            {
+                callable.push(tool);
+            }
+        }
+        ToolLoadout { declared, callable }
     }
 
     /// 当前会话活动分支的条目快照（根在前）；无会话时 `None`。
@@ -2754,11 +2789,13 @@ impl Agent {
         context: &[AgentMessage],
     ) -> (Vec<(ContentBlock, AgentMessage)>, bool) {
         // phase 1：解析 + prepareToolCall（查找 → prepareArguments → schema 校验 → beforeToolCall）
+        let direct_call_loadout = self.direct_call_loadout();
         let prepared = Self::prepare_tool_calls(
             tool_calls,
             assistant_msg,
             context,
             &self.rebuild_ctx.injected_tools,
+            &direct_call_loadout,
         )
         .await;
 
@@ -2827,6 +2864,7 @@ impl Agent {
         assistant_msg: &AgentMessage,
         context: &[AgentMessage],
         injected: &[InjectedChildTool],
+        loadout: &ToolLoadout,
     ) -> Vec<Prepared> {
         let mut prepared: Vec<Prepared> = Vec::new();
         for tc in tool_calls {
@@ -2854,7 +2892,7 @@ impl Agent {
             // 工具不存在（prepareToolCall 未找到 → "Tool N not found" 立即错误）
             let tools_index = ToolIndex::resolve(injected, &name);
             if !tools_index.exists() {
-                immediate = Some(missing_tool_direct_call_error(&name));
+                immediate = Some(missing_tool_direct_call_error(&name, loadout));
             } else if let Some(err) = arguments_error.as_deref() {
                 // 模型给的参数不是合法 JSON：直接把原文回给模型，不拿「解析到的那部分字段」执行。
                 immediate = Some(format!(
@@ -6835,7 +6873,13 @@ mod tests {
             ),
         };
         let assistant = AgentMessage::user_text("");
-        let prepared = test_rt().block_on(Agent::prepare_tool_calls(&[call], &assistant, &[], &[]));
+        let prepared = test_rt().block_on(Agent::prepare_tool_calls(
+            &[call],
+            &assistant,
+            &[],
+            &[],
+            &ToolLoadout::default(),
+        ));
         assert_eq!(prepared.len(), 1);
         let err = prepared[0]
             .immediate
@@ -8197,6 +8241,101 @@ mod tests {
             let ends = events.iter().filter(|e| e["type"] == "agent_end").count();
             assert_eq!(ends, 1, "agent_end 只发一次");
         });
+    }
+
+    /// 1.12：扩展可经 `direct_call_error` 为「只能由脚本触达」的工具给出指引，
+    /// 且入参 loadout 与 `prepare_loadout` 同形（declared 是本次模型可见声明，callable 含脚本可调工具）。
+    #[test]
+    fn missing_tool_direct_call_error_consults_extension_hooks() {
+        struct DirectErrorProbe;
+        impl crate::core::extensions::Extension for DirectErrorProbe {
+            fn name(&self) -> &str {
+                "direct-error-probe-test"
+            }
+            fn tools(&self) -> Vec<ExtensionTool> {
+                vec![
+                    ExtensionTool::simple("probe_script_only", "script only", json!({}), "")
+                        .with_exposure(ToolExposure::Codemode),
+                ]
+            }
+            fn direct_call_error(&self, name: &str, loadout: &ToolLoadout) -> Option<String> {
+                if name != "probe_script_only"
+                    || loadout.declared.iter().any(|t| t.name == name)
+                    || !loadout.callable.iter().any(|t| t.name == name)
+                {
+                    return None;
+                }
+                Some(format!("call {name} from a script"))
+            }
+        }
+        let _lock = subagent_test_lock();
+        let _ad = crate::test_support::AgentDirGuard::temp();
+        crate::core::extensions::register_extension(DirectErrorProbe);
+
+        let callable = vec![ExtensionTool::simple(
+            "probe_script_only",
+            "",
+            json!({}),
+            "",
+        )];
+        let loadout = ToolLoadout {
+            declared: Vec::new(),
+            callable: callable.clone(),
+        };
+        assert_eq!(
+            missing_tool_direct_call_error("probe_script_only", &loadout),
+            "call probe_script_only from a script"
+        );
+        assert_eq!(
+            missing_tool_direct_call_error("some_unknown_tool", &loadout),
+            "Tool some_unknown_tool not found"
+        );
+        // declared 中已有则该工具是可直接调用的（只是可能被隐藏声明），不该报 direct-call 错误
+        let declared_loadout = ToolLoadout {
+            declared: callable.clone(),
+            callable,
+        };
+        assert_eq!(
+            missing_tool_direct_call_error("probe_script_only", &declared_loadout),
+            "Tool probe_script_only not found"
+        );
+
+        // Agent 构造给扩展的 loadout 同样把 codemode 曝光工具放进 callable、不放进 declared
+        let agent = test_agent_selection(ToolSelection::NoTools, Vec::new());
+        let built = agent.direct_call_loadout();
+        assert!(
+            built.callable.iter().any(|t| t.name == "probe_script_only"),
+            "{built:?}"
+        );
+        assert!(
+            !built.declared.iter().any(|t| t.name == "probe_script_only"),
+            "{built:?}"
+        );
+        let _ = crate::core::extensions::unregister_extension("direct-error-probe-test");
+    }
+
+    /// 1.12：codemode 的 direct_call_error 只对未声明但脚本可调的工具生效。
+    #[test]
+    fn codemode_direct_call_error_matches_loadout() {
+        use crate::core::extensions::Extension as _;
+        let codemode = crate::extensions::codemode::Codemode;
+        let tool = ExtensionTool::simple("cm_probe", "probe", json!({}), "");
+        let loadout = ToolLoadout {
+            declared: Vec::new(),
+            callable: vec![tool.clone()],
+        };
+        assert_eq!(
+            codemode.direct_call_error("cm_probe", &loadout).as_deref(),
+            Some(
+                "Tool cm_probe is not available as a direct tool call: call it from a codemode script, as `await tools.cm_probe(args)`"
+            )
+        );
+        assert_eq!(codemode.direct_call_error("missing", &loadout), None);
+        let declared = ToolLoadout {
+            declared: vec![tool],
+            callable: loadout.callable,
+        };
+        assert_eq!(codemode.direct_call_error("cm_probe", &declared), None);
     }
 
     /// 对齐 pi：未知工具 → prepareToolCall immediate "Tool N not found"（不再等到执行层 Unknown tool）。

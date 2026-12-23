@@ -675,6 +675,15 @@ pub trait Extension: Send + Sync {
         ToolLoadoutChanges::default()
     }
 
+    /// 模型直接调用一个本次未声明的工具时的自定义错误文案。
+    ///
+    /// 用于把「工具存在但本次只能由脚本调用」（codemode 的 MCP 工具、未激活的延迟工具）
+    /// 解释给模型，避免回默认的 `Tool X not found` 让模型反复盲试。`loadout` 与
+    /// [`Self::prepare_loadout`] 同形；返回 `None` 时继续询问其它扩展，全部无果才用默认文案。
+    fn direct_call_error(&self, _name: &str, _loadout: &ToolLoadout) -> Option<String> {
+        None
+    }
+
     /// agent 内核事件流入（agent_start / turn_end / agent_end / tool_execution_* / 自定义事件）。
     /// 事件订阅：由 TUI 事件 sink 处的 [`super::footer::dispatch_agent_event`] 分发。默认空实现。
     ///

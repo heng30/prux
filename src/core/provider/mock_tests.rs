@@ -392,6 +392,204 @@ fn anthropic_streams_thinking_text_and_tool_use() {
     });
 }
 
+/// 读取一次请求的 JSON body（按 Content-Length 精确读满）。
+async fn read_request_json(socket: &mut tokio::net::TcpStream) -> serde_json::Value {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut header_end = None;
+    let mut tmp = [0u8; 4096];
+    while header_end.is_none() {
+        let n = socket.read(&mut tmp).await.unwrap();
+        assert!(n > 0, "connection closed before request headers");
+        buf.extend_from_slice(&tmp[..n]);
+        header_end = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4);
+    }
+    let header_end = header_end.unwrap();
+    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let content_length: usize = head
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    while buf.len() < header_end + content_length {
+        let n = socket.read(&mut tmp).await.unwrap();
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    }
+    serde_json::from_slice(&buf[header_end..header_end + content_length]).unwrap()
+}
+
+/// 写一个 Anthropic SSE 文本流：`delta` 是 `message_delta` 的 delta 对象。
+fn anthropic_sse_bytes(stop_reason: &str) -> Vec<u8> {
+    let body = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+event: message_start\n\
+data: {{\"type\":\"message_start\",\"message\":{{\"id\":\"msg_1\",\"usage\":{{\"input_tokens\":1,\"output_tokens\":0}}}}}}\n\n\
+event: message_delta\n\
+data: {{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"{stop_reason}\"}},\"usage\":{{\"output_tokens\":1}}}}\n\n\
+event: message_stop\n\
+data: {{\"type\":\"message_stop\"}}\n\n"
+    );
+    body.into_bytes()
+}
+
+/// 1.2：Anthropic strict 工具被 400 拒绝（strict 关键字不被接受）时，标记会话并立刻用
+/// 非 strict 重试；同一会话的后续请求直接不带 strict。
+#[test]
+fn anthropic_strict_tool_rejection_retries_without_strict() {
+    run_net_test(|| {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let handle = tokio::spawn(async move {
+                let mut bodies = Vec::new();
+                for index in 0..3 {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    bodies.push(read_request_json(&mut socket).await);
+                    if index == 0 {
+                        let body = json!({
+                            "type": "error",
+                            "error": {
+                                "type": "invalid_request_error",
+                                "message": "tools.0.input_schema: property 'path' is not supported, because it is not a JSON Schema keyword. Remove it."
+                            }
+                        })
+                        .to_string();
+                        let resp = format!(
+                            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        socket.write_all(resp.as_bytes()).await.unwrap();
+                    } else {
+                        socket
+                            .write_all(&anthropic_sse_bytes("end_turn"))
+                            .await
+                            .unwrap();
+                    }
+                    socket.shutdown().await.unwrap();
+                }
+                bodies
+            });
+
+            let mut m = model_with_base(&format!("http://{}", addr), "anthropic-messages");
+            m.provider = "anthropic".into();
+            m.model_id = "claude-fable-5".into();
+            m.session_id = Some("anthropic-strict-retry-test".into());
+            let tools = vec![(
+                "read".to_string(),
+                "read a file".to_string(),
+                json!({
+                    "type": "object",
+                    "properties": { "path": { "type": "string" } },
+                    "required": ["path"]
+                }),
+            )];
+
+            let first = anthropic::stream(&m, &[], "", &tools, None, None, None, None, None, None)
+                .await
+                .unwrap();
+            assert_eq!(first.message.stop_reason.as_deref(), Some("stop"));
+
+            // 同一会话再发一次：上次 400 已记住，首个请求就直接非 strict
+            let second = anthropic::stream(&m, &[], "", &tools, None, None, None, None, None, None)
+                .await
+                .unwrap();
+            assert_eq!(second.message.stop_reason.as_deref(), Some("stop"));
+
+            let bodies = handle.await.unwrap();
+            assert_eq!(bodies.len(), 3);
+            assert_eq!(bodies[0]["tools"][0]["strict"], json!(true));
+            assert!(
+                bodies[1]["tools"][0].get("strict").is_none(),
+                "400 拒绝后的重试必须改发非 strict：{}",
+                bodies[1]
+            );
+            assert!(
+                bodies[2]["tools"][0].get("strict").is_none(),
+                "被拒会话的后续请求必须直接非 strict：{}",
+                bodies[2]
+            );
+        });
+    });
+}
+
+/// 1.2：`schema_enforcement_failed` 标记会话后，下一请求改发非 strict，且错误可重试。
+#[test]
+fn anthropic_schema_enforcement_failed_marks_session_rejected() {
+    run_net_test(|| {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let handle = tokio::spawn(async move {
+                let mut bodies = Vec::new();
+                for index in 0..2 {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    bodies.push(read_request_json(&mut socket).await);
+                    let reason = if index == 0 {
+                        "schema_enforcement_failed"
+                    } else {
+                        "end_turn"
+                    };
+                    socket
+                        .write_all(&anthropic_sse_bytes(reason))
+                        .await
+                        .unwrap();
+                    socket.shutdown().await.unwrap();
+                }
+                bodies
+            });
+
+            let mut m = model_with_base(&format!("http://{}", addr), "anthropic-messages");
+            m.provider = "anthropic".into();
+            m.model_id = "claude-fable-5".into();
+            m.session_id = Some("anthropic-strict-schema-failed-test".into());
+            let tools = vec![(
+                "read".to_string(),
+                "read a file".to_string(),
+                json!({
+                    "type": "object",
+                    "properties": { "path": { "type": "string" } },
+                    "required": ["path"]
+                }),
+            )];
+
+            let first = anthropic::stream(&m, &[], "", &tools, None, None, None, None, None, None)
+                .await
+                .unwrap();
+            assert_eq!(first.message.stop_reason.as_deref(), Some("error"));
+            assert!(
+                first
+                    .message
+                    .error_message
+                    .as_deref()
+                    .is_some_and(|e| e.contains("schema_enforcement_failed")),
+                "{:?}",
+                first.message.error_message
+            );
+            let second = anthropic::stream(&m, &[], "", &tools, None, None, None, None, None, None)
+                .await
+                .unwrap();
+            assert_eq!(second.message.stop_reason.as_deref(), Some("stop"));
+
+            let bodies = handle.await.unwrap();
+            assert_eq!(bodies[0]["tools"][0]["strict"], json!(true));
+            assert!(
+                bodies[1]["tools"][0].get("strict").is_none(),
+                "schema_enforcement_failed 后的下一请求必须非 strict：{}",
+                bodies[1]
+            );
+        });
+    });
+}
+
 // =========================================================================
 // google
 // =========================================================================

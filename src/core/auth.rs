@@ -28,7 +28,7 @@ use std::{
     path::PathBuf,
     sync::{
         Mutex, OnceLock, RwLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -56,6 +56,12 @@ static OAUTH_REFRESH_INFLIGHT: AtomicUsize = AtomicUsize::new(0);
 
 /// 在途刷新数变化的唤醒源（每次任务结束时 `notify_waiters`）。
 static OAUTH_REFRESH_IDLE: OnceLock<Notify> = OnceLock::new();
+
+/// 退出开始的闸门：`begin_oauth_shutdown` 后不再允许启动新的刷新任务，
+/// 避免「flush 看到在途数为 0 返回后又有刷新被拉起」导致轮转后的 refresh token 丢失。
+static OAUTH_REFRESH_GATE: Mutex<()> = Mutex::new(());
+/// 是否已进入退出阶段（与 [`OAUTH_REFRESH_GATE`] 配对检查）。
+static OAUTH_REFRESH_SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
 /// auth.json 读写锁（/login、OAuth 刷新、/logout 可能并发写同一文件）。
 static AUTH_LOCK: RwLock<()> = RwLock::new(());
@@ -652,6 +658,11 @@ pub async fn ensure_oauth_valid(provider: &str) -> Result<Option<String>> {
         return Ok(Some(cred.access));
     }
 
+    // 退出阶段开始后只返回旧 token，不再启动新的刷新任务
+    if OAUTH_REFRESH_SHUTDOWN.load(Ordering::SeqCst) {
+        return Ok(Some(cred.access));
+    }
+
     // double-checked locking：锁内复查过期，避免并发重复刷新
     let locks = OAUTH_REFRESH_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let holder = locks
@@ -675,7 +686,16 @@ pub async fn ensure_oauth_valid(provider: &str) -> Result<Option<String>> {
     // 任务结束（无论成败）自己摘掉登记，避免失败/取消把该 provider 永久锁死。
     let provider_owned = provider.to_string();
     let cred_owned = cred.clone();
-    OAUTH_REFRESH_INFLIGHT.fetch_add(1, Ordering::SeqCst);
+
+    {
+        let _gate = OAUTH_REFRESH_GATE.lock().unwrap_or_else(|e| e.into_inner());
+        if OAUTH_REFRESH_SHUTDOWN.load(Ordering::SeqCst) {
+            clear_oauth_refresh_lock(provider);
+            return Ok(Some(cred.access));
+        }
+        OAUTH_REFRESH_INFLIGHT.fetch_add(1, Ordering::SeqCst);
+    }
+
     let handle = tokio::spawn(async move {
         let outcome = async {
             let refreshed = oauth::refresh_oauth(&provider_owned, &cred_owned)
@@ -718,6 +738,14 @@ fn clear_oauth_refresh_lock(provider: &str) {
             .unwrap_or_else(|e| e.into_inner())
             .remove(provider);
     }
+}
+
+/// 进入退出阶段：禁止再启动新的 OAuth 刷新任务（与 [`flush_oauth_refreshes`] 配合调用）。
+///
+/// 先置禁止标志再等已有刷新落盘，关闭「flush 返回后又启动刷新」的竞态窗口。
+pub fn begin_oauth_shutdown() {
+    let _gate = OAUTH_REFRESH_GATE.lock().unwrap_or_else(|e| e.into_inner());
+    OAUTH_REFRESH_SHUTDOWN.store(true, Ordering::SeqCst);
 }
 
 /// 在途刷新完成时使用的唤醒源。

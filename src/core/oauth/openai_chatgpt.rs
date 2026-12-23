@@ -8,7 +8,10 @@
 //! 未完成的登录）时**直接报错**：若无监听却继续，浏览器回调会落到抢到端口的进程并报
 //! “OAuth state mismatch”，登录永远等不到结果。签发的 access token 直接用于 api.openai.com。
 
-use super::{CallbackServer, LoginKind, OAuthCredential, OAuthLogin, generate_pkce, random_bytes};
+use super::{
+    CallbackServer, LoginKind, OAuthCredential, OAuthLogin, generate_pkce, random_bytes,
+    success_html_with_message,
+};
 use crate::{
     core::settings_manager,
     error::{Error, Result},
@@ -70,7 +73,9 @@ pub fn start_authorize_flow() -> Result<OAuthLogin> {
 
     // 回调端口固定 1455（与 Codex CLI 共用）：被占用时必须报错，不能静默退化为粘贴 URL
     let server = match CallbackServer::bind_raw(CALLBACK_PORT, CALLBACK_PATH, true) {
-        Ok(server) => Some(server),
+        Ok(server) => Some(server.with_success_page(success_html_with_message(
+            "Signed in to ChatGPT. You may now close this page.",
+        ))),
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             return Err(Error::msg(format!(
                 "Port {} is in use, probably by an unfinished login in another session or by \

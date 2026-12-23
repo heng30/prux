@@ -16,7 +16,7 @@ use crate::{
     APP_NAME,
     core::{
         agent_session::{self, Agent},
-        auth::flush_oauth_refreshes,
+        auth::{begin_oauth_shutdown, flush_oauth_refreshes},
         compaction::{CompactionReason, estimate_context_tokens},
         diagnostics,
         extensions::{
@@ -228,6 +228,7 @@ pub(super) async fn run(agent: Agent) -> i32 {
     }
 
     // 再等在途 OAuth 刷新落盘，别让轮转后的 token 丢掉
+    begin_oauth_shutdown();
     flush_oauth_refreshes(Duration::from_secs(5)).await;
     0
 }

@@ -5685,6 +5685,40 @@ mod tests {
         );
     }
 
+    /// 主题切换后覆盖层查看器缓存必须整体失效重建，不能残留旧主题颜色。
+    #[test]
+    fn message_cache_clears_when_theme_changes() {
+        // 缓存键含全局扩展渲染器指纹：持全局锁与注册/注销渲染器的测试串行
+        let _g = crate::test_support::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let theme = theme();
+        let mut cache = MessageCache::default();
+        let msgs = vec![assistant_with_tool_call("t1")];
+
+        let _ = cache.render(&msgs, 60, &theme, false, true);
+        // 持住旧 Arc：否则清空缓存后分配器可能复用同一地址，指针断言会误判
+        let old_lines = cache.entries[0].0.lines.clone();
+        let mut other = theme.clone();
+        other
+            .vars
+            .insert("accent".to_string(), "#ff0000".to_string());
+        let _ = cache.render(&msgs, 60, &other, false, true);
+        assert!(
+            !Arc::ptr_eq(&old_lines, &cache.entries[0].0.lines),
+            "主题变化必须重建覆盖层消息缓存"
+        );
+        assert_eq!(cache.theme_fp, other.render_fingerprint());
+
+        // 同一主题再次渲染命中缓存
+        let new_lines = cache.entries[0].0.lines.clone();
+        let _ = cache.render(&msgs, 60, &other, false, true);
+        assert!(
+            Arc::ptr_eq(&new_lines, &cache.entries[0].0.lines),
+            "主题未变时应命中缓存"
+        );
+    }
+
     /// 渲染参数变化（宽度）→ 整体失效重建。
     #[test]
     fn message_cache_clears_when_width_changes() {
