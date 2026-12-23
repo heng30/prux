@@ -28,6 +28,11 @@ pub trait ToolOperations: Send + Sync {
     /// 路径是否存在（ls/find）
     fn exists(&self, path: &str) -> bool;
 
+    /// 路径是否作为一个条目存在（不跟随符号链接，悬空链接也算存在）
+    fn entry_exists(&self, path: &str) -> bool {
+        self.exists(path)
+    }
+
     /// 路径元数据（ls）
     fn stat(&self, path: &str) -> Option<ToolStat>;
 
@@ -83,14 +88,19 @@ impl ToolOperations for DefaultToolOperations {
         std::fs::read(path)
     }
 
-    /// 用 `metadata` 探测可访问性：路径不存在或无权限时返回 Err。
+    /// 用 `symlink_metadata` 探测条目可访问性：悬空符号链接也算存在。
     fn access(&self, path: &str) -> io::Result<()> {
-        std::fs::metadata(path).map(|_| ())
+        std::fs::symlink_metadata(path).map(|_| ())
     }
 
-    /// 通过 `metadata` 是否成功判断存在性，不区分“不存在”与“无权限”。
+    /// 通过 `symlink_metadata` 是否成功判断存在性，不区分“不存在”与“无权限”。
     fn exists(&self, path: &str) -> bool {
-        std::fs::metadata(path).is_ok()
+        std::fs::symlink_metadata(path).is_ok()
+    }
+
+    /// 条目存在探测：`symlink_metadata`（悬空链接也算条目）。
+    fn entry_exists(&self, path: &str) -> bool {
+        std::fs::symlink_metadata(path).is_ok()
     }
 
     /// `metadata` 失败（不存在/无权限）时返回 None。

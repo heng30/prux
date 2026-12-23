@@ -19,7 +19,7 @@ use super::{
     usage::compute_cost,
 };
 use crate::{
-    core::{self, provider::apply_payload_hook},
+    core::{self, model_resolver, provider::apply_payload_hook},
     error::{Error, Result},
     utils::{http, time::now_ms},
 };
@@ -96,11 +96,24 @@ fn requires_tool_call_id(model_id: &str) -> bool {
     gemini_major(model_id).is_some_and(|major| major >= 3)
 }
 
+/// 目录 `compat.requiresToolCallId` 显式值优先，缺失回退模型 ID 版本启发式。
+fn requires_tool_call_id_for(model: &ModelConfig) -> bool {
+    model_resolver::compat_field(&model.provider, &model.model_id, "requiresToolCallId")
+        .and_then(|v| v.as_bool())
+        .unwrap_or_else(|| requires_tool_call_id(&model.model_id))
+}
+
 /// 是否用 Gemini 的 `VALIDATED` 函数调用模式下发工具（= 严格 schema）。
 ///
 /// 目录声明 `compat.supportsStrictMode` 时照办；未声明时按模型版本默认：gemini 3+ 支持，
 /// 更早的模型与无版本号的 ID 不支持。
 fn uses_validated_tools(model: &ModelConfig) -> bool {
+    if let Some(v) =
+        model_resolver::compat_field(&model.provider, &model.model_id, "supportsStrictMode")
+            .and_then(|v| v.as_bool())
+    {
+        return v;
+    }
     model.supports_strict_mode || gemini_major(&model.model_id).is_some_and(|major| major >= 3)
 }
 
@@ -114,6 +127,17 @@ fn uses_google_thinking_level(model_id: &str) -> bool {
         || id == "gemini-flash-latest"
         || id == "gemini-flash-lite-latest"
         || is_gemma4(&id)
+}
+
+/// 目录 `compat.thinkingConfig`（`"level"` / `"budget"`）显式值优先，缺失回退模型 ID 启发式。
+fn uses_google_thinking_level_for(model: &ModelConfig) -> bool {
+    match model_resolver::compat_field(&model.provider, &model.model_id, "thinkingConfig")
+        .and_then(|v| v.as_str().map(str::to_string))
+    {
+        Some(config) if config == "level" => true,
+        Some(config) if config == "budget" => false,
+        _ => uses_google_thinking_level(&model.model_id),
+    }
 }
 
 /// `gemini-4` 及以后的主版本号（`gemini-[4-9]` 或 `gemini-[1-9]\d`），
@@ -164,7 +188,7 @@ fn resolve_google_thinking_level(model: &ModelConfig, level: &str) -> String {
 /// 关闭 thinking 时的配置。非 thinkingLevel 模型 → `thinkingBudget: 0`；
 /// thinkingLevel 模型用钳制后的最低受支持级别（如 Gemini 3 Pro 无法真正关闭）。
 fn disabled_thinking_config(model: &ModelConfig) -> Value {
-    if !uses_google_thinking_level(&model.model_id) {
+    if !uses_google_thinking_level_for(model) {
         return json!({ "thinkingBudget": 0 });
     }
     let fallback = model.clamp_thinking_level("off");
@@ -481,7 +505,7 @@ pub(crate) fn convert_google_messages(
     let mut pending_tool_calls: Vec<(String, String)> = Vec::new();
     let mut existing_tool_result_ids: HashSet<String> = HashSet::new();
 
-    let include_id = requires_tool_call_id(&model.model_id);
+    let include_id = requires_tool_call_id_for(model);
     let supports_images = model.input.iter().any(|x| x == "image");
     // gemini 3+ 支持 function response 内嵌图片
     let multimodal_function_response = supports_images;

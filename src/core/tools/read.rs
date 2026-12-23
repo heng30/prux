@@ -3,8 +3,8 @@
 use crate::{
     core::tools::{
         index::{
-            ToolError, ToolResult, ToolResultAttachment, detect_supported_image_mime_type,
-            resolve_tool_path,
+            ToolError, ToolPathLookup, ToolResult, ToolResultAttachment,
+            detect_supported_image_mime_type, find_path_by_access,
         },
         operations::{DEFAULT_TOOL_OPS, ToolOperations},
     },
@@ -14,8 +14,7 @@ use crate::{
         truncate::{self, DEFAULT_MAX_BYTES, TruncatedBy},
     },
 };
-use std::{io::Cursor, path::PathBuf};
-use unicode_normalization::UnicodeNormalization;
+use std::io::Cursor;
 
 /// read 工具图片选项
 #[derive(Debug, Clone, Copy)]
@@ -73,15 +72,29 @@ pub async fn execute_read_with_ops(
     image_opts: ReadImageOptions,
     ops: &dyn ToolOperations,
 ) -> Result<ToolResult, ToolError> {
-    let absolute_path = resolve_read_path_variant(path, cwd, ops);
+    let candidate = match find_path_by_access(path, cwd, ops) {
+        ToolPathLookup::Found(candidate) => candidate,
+        ToolPathLookup::Missing(written, absence) => {
+            let error = absence.unwrap_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "No such file or directory")
+            });
+            return Err(ToolError(format!(
+                "Error reading file: {}. {}",
+                written.absolute_path.display(),
+                error
+            )));
+        }
+        ToolPathLookup::Failed(candidate, error) => {
+            return Err(ToolError(format!(
+                "Error reading file: {}. {}",
+                candidate.absolute_path.display(),
+                error
+            )));
+        }
+    };
+    let absolute_path = candidate.absolute_path;
+    let shown = candidate.spelling;
     let abs = absolute_path.to_string_lossy().to_string();
-    ops.access(&abs).map_err(|e| {
-        ToolError(format!(
-            "Error reading file: {}. {}",
-            absolute_path.display(),
-            e
-        ))
-    })?;
     let read_error = |e: std::io::Error| {
         ToolError(format!(
             "Error reading file: {}. {}",
@@ -94,7 +107,7 @@ pub async fn execute_read_with_ops(
     let head = ops.read_head(&abs, 4096).map_err(read_error)?;
     if let Some(mime) = detect_supported_image_mime_type(&head) {
         let bytes = ops.read_file(&abs).map_err(read_error)?;
-        return Ok(read_image_result(mime, &bytes, &image_opts));
+        return Ok(read_image_result(&shown, mime, &bytes, &image_opts));
     }
 
     let start_line = match offset {
@@ -168,67 +181,6 @@ pub async fn execute_read_with_ops(
     }
 
     Ok(with_read_output(ToolResult::text(output_text)))
-}
-
-/// 路径变体解析：原路径存在则直接用；否则尝试 5 个变体后取第一个存在的
-fn resolve_read_path_variant(path: &str, cwd: &str, ops: &dyn ToolOperations) -> PathBuf {
-    let base = resolve_tool_path(path, cwd);
-    let base_str = base.to_string_lossy().to_string();
-    if ops.exists(&base_str) {
-        return base;
-    }
-    let mut variants: Vec<String> = Vec::new();
-
-    // 1) " (AM|PM)." 窄无断空格替换
-    if let Some(idx) = find_am_pm(&base_str) {
-        let mut v = String::new();
-        v.push_str(&base_str[..idx]);
-        v.push('\u{202F}');
-        v.push_str(&base_str[idx + 1..]);
-        variants.push(v);
-    }
-
-    // 2) NFD 归一
-    let nfd: String = base_str.nfd().collect();
-    if nfd != base_str {
-        variants.push(nfd.clone());
-    }
-
-    // 3) 弯引号替换（U+2018/2019/201B → '，U+201C/201D/201F → "）
-    let curly: String = base_str
-        .chars()
-        .map(|c| match c {
-            '\u{2018}' | '\u{2019}' | '\u{201B}' => '\'',
-            '\u{201C}' | '\u{201D}' | '\u{201F}' => '"',
-            _ => c,
-        })
-        .collect();
-
-    if curly != base_str {
-        variants.push(curly.clone());
-    }
-
-    // 4) NFD + 弯引号
-    let nfd_curly: String = curly.nfd().collect();
-    if nfd_curly != base_str && nfd_curly != nfd && nfd_curly != curly {
-        variants.push(nfd_curly);
-    }
-
-    for v in variants {
-        if ops.exists(&v) {
-            return PathBuf::from(v);
-        }
-    }
-
-    base
-}
-
-/// 返回首个「空格 + 两个点」的起始下标（macOS 截图文件名里 AM/PM 前的空格变体）；
-/// 调用方据此把该空格换成窄无断空格 U+202F；无匹配返回 None。
-fn find_am_pm(s: &str) -> Option<usize> {
-    let bytes = s.as_bytes();
-    (0..bytes.len().saturating_sub(2))
-        .find(|&i| bytes[i] == b' ' && bytes[i + 1] == b'.' && bytes.get(i + 2) == Some(&b'.'))
 }
 
 /// 图片读取结果：缩放/转换 + base64 附件
@@ -329,12 +281,17 @@ fn with_read_output(result: ToolResult) -> ToolResult {
 }
 
 /// 图片读取：解析尺寸 → 阻止发送/无法处理/不支持视觉/超限时退化成文本，否则带附件返回。
-fn read_image_result(mime: &str, bytes: &[u8], opts: &ReadImageOptions) -> ToolResult {
-    with_read_output(read_image_result_inner(mime, bytes, opts))
+fn read_image_result(shown: &str, mime: &str, bytes: &[u8], opts: &ReadImageOptions) -> ToolResult {
+    with_read_output(read_image_result_inner(shown, mime, bytes, opts))
 }
 
 /// [`read_image_result`] 的实际实现（结构化输出由外层统一补上）。
-fn read_image_result_inner(mime: &str, bytes: &[u8], opts: &ReadImageOptions) -> ToolResult {
+fn read_image_result_inner(
+    shown: &str,
+    mime: &str,
+    bytes: &[u8],
+    opts: &ReadImageOptions,
+) -> ToolResult {
     let original_size = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()
@@ -342,7 +299,7 @@ fn read_image_result_inner(mime: &str, bytes: &[u8], opts: &ReadImageOptions) ->
     let (_w, _h) = original_size.unwrap_or((0, 0));
 
     if opts.block_images {
-        let mut r = ToolResult::text(format!("Read image file [{}]", mime));
+        let mut r = ToolResult::text(format!("Read image file {shown} [{mime}]"));
         if let Some((w, h)) = original_size {
             r.details = Some(serde_json::json!({
                 "blocked": true,
@@ -357,12 +314,12 @@ fn read_image_result_inner(mime: &str, bytes: &[u8], opts: &ReadImageOptions) ->
         Some(p) => p,
         None => {
             return ToolResult::text(format!(
-                "Read image file [{mime}]\n[Image file could not be processed: unsupported or corrupt image.]"
+                "Read image file {shown} [{mime}]\n[Image file could not be processed: unsupported or corrupt image.]"
             ));
         }
     };
 
-    let mut text = format!("Read image file [{mime}]");
+    let mut text = format!("Read image file {shown} [{mime}]");
     if let (Some(original), Some(displayed)) = (prepared.original_size, prepared.displayed_size)
         && let Some(note) = format_dimension_note(original, displayed)
     {
@@ -391,7 +348,7 @@ fn read_image_result_inner(mime: &str, bytes: &[u8], opts: &ReadImageOptions) ->
     // 兜底：规范化后仍超限（例如 auto_resize 关闭且原图过大）→ 不发送图片
     if prepared.data_base64.len() > opts.resize_limits.max_bytes {
         return ToolResult::text(format!(
-            "Read image file [{mime}]\n[Image content omitted: image too large to send to model.]"
+            "Read image file {shown} [{mime}]\n[Image content omitted: image too large to send to model.]"
         ));
     }
 
@@ -562,7 +519,7 @@ mod tests {
             r.attachments[0].converted_from.as_deref(),
             Some("image/bmp")
         );
-        assert!(r.text.contains("Read image file [image/bmp]"));
+        assert!(r.text.contains("Read image file") && r.text.contains("[image/bmp]"), "{}", r.text);
         assert!(
             r.text
                 .contains("Image converted from image/bmp to image/png")
@@ -661,7 +618,7 @@ mod tests {
             ))
             .unwrap();
         assert!(r.attachments.is_empty());
-        assert!(r.text.contains("Read image file [image/png]"));
+        assert!(r.text.contains("Read image file") && r.text.contains("[image/png]"), "{}", r.text);
     }
 
     #[test]

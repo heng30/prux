@@ -385,15 +385,15 @@ pub fn configured_request_headers(provider: &str, model_id: &str) -> Vec<(String
         return Vec::new();
     };
     let mut headers: Vec<(String, String)> = cfg.headers;
-    if let Some((_, ov)) = cfg.model_overrides.iter().find(|(id, _)| id == model_id) {
-        headers.extend(headers_from(ov.get("headers")));
-    }
     if let Some(m) = cfg
         .models
         .iter()
         .find(|m| m.get("id").and_then(|x| x.as_str()) == Some(model_id))
     {
         headers.extend(headers_from(m.get("headers")));
+    }
+    if let Some((_, ov)) = cfg.model_overrides.iter().find(|(id, _)| id == model_id) {
+        headers.extend(headers_from(ov.get("headers")));
     }
     resolve_headers(&headers)
 }

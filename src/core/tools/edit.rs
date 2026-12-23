@@ -1,7 +1,10 @@
 //! edit 工具：精确文本替换 + fuzzy 匹配 + 统一补丁。
 
 use crate::{
-    core::tools::index::{ToolError, ToolResult, err_code, resolve_tool_path},
+    core::tools::{
+        index::{ToolError, ToolPathLookup, ToolResult, err_code, find_path_by_access},
+        operations::DEFAULT_TOOL_OPS,
+    },
     utils::edit_diff,
 };
 use serde_json::{Value, json};
@@ -32,14 +35,32 @@ pub async fn execute_edit(
         });
     }
 
-    let absolute_path = resolve_tool_path(path, cwd);
+    let candidate = match find_path_by_access(path, cwd, &DEFAULT_TOOL_OPS) {
+        ToolPathLookup::Found(candidate) => candidate,
+        ToolPathLookup::Missing(written, _) => {
+            return Err(ToolError(format!(
+                "Could not edit file: {}. Path is not a file.",
+                written.spelling
+            )));
+        }
+        ToolPathLookup::Failed(candidate, error) => {
+            return Err(ToolError(format!(
+                "Could not edit file: {}. Error code: {}. {}",
+                candidate.spelling,
+                err_code(&error),
+                error
+            )));
+        }
+    };
+    let shown = candidate.spelling;
+    let absolute_path = candidate.absolute_path;
     let is_file = std::fs::metadata(&absolute_path)
         .map(|m| m.is_file() || m.file_type().is_symlink())
         .unwrap_or(false);
     if !is_file {
         return Err(ToolError(format!(
             "Could not edit file: {}. Path is not a file.",
-            path
+            shown
         )));
     }
     let content = match std::fs::read_to_string(&absolute_path) {
@@ -47,7 +68,7 @@ pub async fn execute_edit(
         Err(e) => {
             return Err(ToolError(format!(
                 "Could not edit file: {}. Error code: {}. {}",
-                path,
+                shown,
                 err_code(&e),
                 e
             )));
@@ -57,7 +78,7 @@ pub async fn execute_edit(
     let (bom, text) = edit_diff::strip_bom(&content);
     let original_ending = edit_diff::detect_line_ending(&text);
     let normalized_content = edit_diff::normalize_to_lf(&text);
-    let result = edit_diff::apply_edits_to_normalized_content(&normalized_content, &parsed, path)
+    let result = edit_diff::apply_edits_to_normalized_content(&normalized_content, &parsed, &shown)
         .map_err(ToolError)?;
     let final_content = format!(
         "{}{}",
@@ -67,7 +88,7 @@ pub async fn execute_edit(
     if let Err(e) = std::fs::write(&absolute_path, &final_content) {
         return Err(ToolError(format!(
             "Could not edit file: {}. Error code: {}. {}",
-            path,
+            shown,
             err_code(&e),
             e
         )));
@@ -76,11 +97,11 @@ pub async fn execute_edit(
     let (diff, first_changed_line) =
         edit_diff::generate_diff_string(&result.base_content, &result.new_content, 4);
     let patch =
-        edit_diff::generate_unified_patch(path, &result.base_content, &result.new_content, 4);
+        edit_diff::generate_unified_patch(&shown, &result.base_content, &result.new_content, 4);
     let mut result = ToolResult::text(format!(
         "Successfully replaced {} block(s) in {}.",
         parsed.len(),
-        path
+        shown
     ));
     result.details = Some(json!({
         "diff": diff,
@@ -118,11 +139,16 @@ pub fn preview_edit_diff(path: &str, edits: &Value, cwd: &str) -> Option<String>
         });
     }
 
-    let absolute_path = resolve_tool_path(path, cwd);
-    let content = std::fs::read_to_string(&absolute_path).ok()?;
+    let candidate = match find_path_by_access(path, cwd, &DEFAULT_TOOL_OPS) {
+        ToolPathLookup::Found(candidate) => candidate,
+        _ => return None,
+    };
+    let content = std::fs::read_to_string(&candidate.absolute_path).ok()?;
     let (_, text) = edit_diff::strip_bom(&content);
     let normalized = edit_diff::normalize_to_lf(&text);
-    let result = edit_diff::apply_edits_to_normalized_content(&normalized, &parsed, path).ok()?;
+    let result =
+        edit_diff::apply_edits_to_normalized_content(&normalized, &parsed, &candidate.spelling)
+            .ok()?;
 
     if result.base_content == result.new_content {
         return None;

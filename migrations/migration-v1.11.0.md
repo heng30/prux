@@ -698,3 +698,47 @@ pi 1.11 破坏性变更：`Spacer.render()` 返回 `readonly string[]`（复用�
 **注意**：`assets/changelog/v1.11.0.md` 目前不存在，而 `Cargo.toml` 已升到 1.11.0，编译
 `src/core/changelog.rs` 的 `include_str!` 会直接失败；无论本轮先做哪一项，都需先创建该
 changelog（中英两节、一个功能一条）后再验证 `cargo check`。
+
+---
+
+## 五、本轮 bug 处理结果（逐项，不代表新功能）
+
+**已落码并验证 `cargo check --tests`**：
+
+- 1.1 🔧→✅ Gemini `compat.thinkingConfig` / `requiresToolCallId` / `supportsStrictMode`
+  接入 `google.rs`（新增 `model_resolver::compat_field`）；目录数据已同步。
+- 1.2 🔧→✅（可做部分）Anthropic `schema_enforcement_failed` 映射为可重试错误并加入
+  `RETRYABLE`；prux 的 Anthropic 适配器从不发 strict 标记，所以「首次严格 schema 被拒 →
+  改发非严格」这半条无触发路径，结构性不适用。
+- 1.4 🔧→✅ `models.json` 的 `modelOverrides.headers` 改为在 models 条目 headers 之后应用。
+- 1.7 🔧→✅ `model_refresh` 增加按 provider 的刷新代次，旧刷新在写回前被丢弃。
+- 1.8 🔧→✅ 文件工具去掉 Unicode 空格归一与 `@` 剥离，改为原样路径 + 变体查找
+  （`read`/`edit`/`ls`/`grep`/`find`；`write` 原样写）。
+- 1.9 🔧→✅ `@` 文件补全写入纯路径并移除触发 `@`，目录内可继续补全，单段绝对路径与 `!`
+  开头路径按规则加引号。
+- 1.10 🔧→✅ `read` 图片结果写出命中文件名。
+- 1.11 🔧→✅ PowerShell 遥测环境变量 + shell 查找缓存/失效重查。
+- 1.12 🔧→✅ `codemode` 直调 script-only 工具错误文案；描述补 Node/browser API 说明。
+- 1.13 🔧→✅ 思考级别描述去掉 token 估算文案。
+- 1.17 🔧→✅ Markdown 文件链接按会话 cwd 解析为 `file://`、去行号后缀，不可打开链接
+  退化为纯文本 + 目标。`markdown.showLinkUrls` 设置属于 2.3 新功能，本轮不实现。
+
+**明确不适用/已满足，跳过（不再列为待修）**：
+
+- 1.3 ✅ prux 的 OAuth 刷新是进程级全局任务，`auth.rs:732` 计数在途刷新，TUI/GUI/RPC/ACP
+  退出时都已 `flush_oauth_refreshes`，没有按会话的 `ModelRuntime` 可 dispose；`auth check`
+  默认刷新过期 OAuth 是已文档化的显式命令行为（`--no-refresh` 可关），与自动模型列表检查
+  路径无关。
+- 1.5 ❌ prux 按模型 `api` 串直接分派，没有 `Provider` 对象与按 provider 模型列表选实现的
+  路由；模型类型错配已在入口报错，`chatApis/classifierApis/imageApis` 无对应结构。
+- 1.6 ❌ 无 Radius provider/会员/网关体系；`/share radius` 仅占位报错。
+- 1.14 ❌ prux TUI 对话记录是追加式时间线，压缩不会清空历史记录后从保留消息重绘，因此不存在
+  pi 的「压缩后旧消息消失且无提示」视图状态；摘要块已有自己的展开/折叠提示，跳过新增顶部框。
+- 1.15 ✅/❌ 消息缓存按主题指纹/宽度/展开态失效（`cache_theme_fp`、`msg_cache`），自渲染
+  工具行命中缓存复用；footer 由事件计数维护、不逐帧遍历 session 条目；mermaid 走块级缓存与
+  pulldown-cmark 事件缓存，无 pi 的逐帧 Mermaid 词法扫描。无对应性能缺陷，跳过。
+- 1.16 ✅/❌ prux 编辑器 undo 栈已限制 200 条；消息渲染有块级/消息级缓存；流式/长提示词
+  性能是 pi TS 实现专属调度问题，prux 架构不同，无同一缺陷，跳过（需要另做 benchmark 才谈
+  优化）。resize 时 `render.rs:765` 已按 `last_render_total` 差值同步 `scroll` 锚定视口。
+- 1.18 ✅ prux 的 `Ctrl+G` 外部编辑器返回后置 `full_redraw=true`，下一帧
+  `terminal.clear()` 全量清屏重绘（prux 全程备用屏，没有 inline rollback）。

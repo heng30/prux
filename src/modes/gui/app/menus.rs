@@ -64,14 +64,14 @@ impl GuiApp {
             .unwrap_or_default()
             .into_iter()
             .map(|level| {
-                let (desc, tokens) = thinking_level_text(&level);
+                let desc = thinking_level_text(&level);
                 let badge = panels::model_badge(
                     current.as_deref() == Some(level.as_str()),
                     default.as_deref() == Some(level.as_str()),
                 );
                 MenuItem {
                     label: desc.to_string(),
-                    detail: [tokens, badge.as_str()]
+                    detail: [desc, badge.as_str()]
                         .iter()
                         .filter(|part| !part.is_empty())
                         .copied()

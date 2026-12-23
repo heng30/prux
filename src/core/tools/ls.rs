@@ -2,7 +2,7 @@
 
 use crate::{
     core::tools::{
-        index::{ToolError, ToolResult, resolve_tool_path},
+        index::{ToolError, ToolPathLookup, ToolResult, find_path_by_entry},
         operations::{DEFAULT_TOOL_OPS, ToolOperations},
     },
     utils::truncate::{self, DEFAULT_MAX_BYTES},
@@ -27,11 +27,22 @@ pub async fn execute_ls_with_ops(
     cwd: &str,
     ops: &dyn ToolOperations,
 ) -> Result<ToolResult, ToolError> {
-    let dir_path = resolve_tool_path(path.unwrap_or("."), cwd);
+    let dir_path = match find_path_by_entry(path.unwrap_or("."), cwd, ops) {
+        ToolPathLookup::Found(candidate) => candidate.absolute_path,
+        ToolPathLookup::Missing(written, _) => {
+            return Err(ToolError(format!(
+                "Path not found: {}",
+                written.absolute_path.display()
+            )));
+        }
+        ToolPathLookup::Failed(candidate, _) => {
+            return Err(ToolError(format!(
+                "Path not found: {}",
+                candidate.absolute_path.display()
+            )));
+        }
+    };
     let dir = dir_path.to_string_lossy().to_string();
-    if !ops.exists(&dir) {
-        return Err(ToolError(format!("Path not found: {}", dir_path.display())));
-    }
     if !ops.stat(&dir).map(|s| s.is_dir).unwrap_or(false) {
         return Err(ToolError(format!(
             "Not a directory: {}",

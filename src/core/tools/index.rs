@@ -7,11 +7,13 @@
 use super::read;
 use crate::{
     core::provider::Usage,
+    core::tools::operations::ToolOperations,
     error::Error,
     utils::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES},
 };
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::OnceLock};
+use unicode_normalization::UnicodeNormalization;
 
 pub(crate) use crate::utils::paths::relativize_path;
 
@@ -39,6 +41,26 @@ pub enum ToolExecutionMode {
     Parallel,
     /// 顺序执行
     Sequential,
+}
+
+/// 工具路径候选：保留用户给的拼写与落到实际文件系统的绝对路径。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolPathCandidate {
+    /// 用户写法或其变体的拼写（相对或绝对，按输入形态保留）。
+    pub spelling: String,
+    /// 该拼写按 cwd 解析出的绝对路径。
+    pub absolute_path: PathBuf,
+}
+
+/// 按给定拼写及 macOS/Unicode 变体查找路径的结果。
+#[derive(Debug)]
+pub(crate) enum ToolPathLookup {
+    /// 找到一个存在的条目。
+    Found(ToolPathCandidate),
+    /// 所有拼写都不存在；带原写法与首个缺失错误。
+    Missing(ToolPathCandidate, Option<std::io::Error>),
+    /// 某个拼写探测时遇到「不存在」以外的错误。
+    Failed(ToolPathCandidate, std::io::Error),
 }
 
 /// 工具定义
@@ -657,31 +679,118 @@ fn powershell_def() -> ToolDef {
     }
 }
 
-/// 规范化工具参数中的路径：替换特殊空白字符、去掉 @ 前缀
-pub(crate) fn normalize_tool_path(path: &str) -> String {
-    let normalized: String = path
-        .chars()
-        .map(|c| match c as u32 {
-            0x00A0 | 0x2000..=0x200A | 0x202F | 0x205F | 0x3000 => ' ',
-            _ => c,
-        })
-        .collect();
-    if let Some(rest) = normalized.strip_prefix('@') {
-        rest.to_string()
-    } else {
-        normalized
-    }
-}
-
-/// 解析工具路径（相对路径基于 cwd）
+/// 解析工具路径（相对路径基于 cwd，不改写用户拼写）。
 pub fn resolve_tool_path(path: &str, cwd: &str) -> PathBuf {
-    let normalized = normalize_tool_path(path);
-    let p = PathBuf::from(&normalized);
+    let p = PathBuf::from(path);
     if p.is_absolute() {
         p
     } else {
         PathBuf::from(cwd).join(p)
     }
+}
+
+/// 把 `(AM|PM).` 前的普通空格替换成窄无断空格（macOS 截图文件名变体）。
+fn narrow_am_pm_space(path: &str) -> String {
+    /// 匹配 `" AM."` / `" PM."`（大小写不敏感）。
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i) (am|pm)\.").unwrap());
+    re.replace_all(path, |caps: &regex::Captures<'_>| {
+        format!("\u{202F}{}.", &caps[1])
+    })
+    .into_owned()
+}
+
+/// 单个路径形态的 macOS 变体：原样、AM/PM 窄空格、NFD、弯引号及 NFD+弯引号。
+fn path_variants(path: &str, out: &mut Vec<String>) {
+    let push = |out: &mut Vec<String>, value: String| {
+        if !out.contains(&value) {
+            out.push(value);
+        }
+    };
+    push(out, path.to_string());
+    push(out, narrow_am_pm_space(path));
+    let nfd: String = path.nfd().collect();
+    push(out, nfd.clone());
+    let curly = path.replace('\'', "\u{2019}");
+    push(out, curly.clone());
+    push(out, curly.nfd().collect());
+}
+
+/// 把路径里的 Unicode 空格替换为普通 ASCII 空格。
+fn plain_unicode_spaces(path: &str) -> String {
+    path.chars()
+        .map(|c| match c as u32 {
+            0x00A0 | 0x2000..=0x200A | 0x202F | 0x205F | 0x3000 => ' ',
+            _ => c,
+        })
+        .collect()
+}
+
+/// 生成给定路径的候选拼写：先原样及 macOS 变体，再 Unicode 空格转普通空格后的同组变体。
+pub(crate) fn tool_path_candidates(path: &str, cwd: &str) -> Vec<ToolPathCandidate> {
+    let mut spellings = Vec::new();
+    path_variants(path, &mut spellings);
+    let plain = plain_unicode_spaces(path);
+    path_variants(&plain, &mut spellings);
+
+    let mut out: Vec<ToolPathCandidate> = Vec::new();
+    for spelling in spellings {
+        let absolute_path = resolve_tool_path(&spelling, cwd);
+        if out.iter().any(|c| c.absolute_path == absolute_path) {
+            continue;
+        }
+        out.push(ToolPathCandidate {
+            spelling,
+            absolute_path,
+        });
+    }
+    out
+}
+
+/// io::Error 是否表示路径不存在（ENOENT）。
+pub(crate) fn is_enoent(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound
+}
+
+/// 按 `access`（可访问探测）依次尝试路径候选，返回首个命中的拼写。
+pub(crate) fn find_path_by_access(
+    path: &str,
+    cwd: &str,
+    ops: &dyn ToolOperations,
+) -> ToolPathLookup {
+    let candidates = tool_path_candidates(path, cwd);
+    let written = candidates[0].clone();
+    let mut absence = None;
+    for candidate in candidates {
+        let abs = candidate.absolute_path.to_string_lossy().to_string();
+        match ops.access(&abs) {
+            Ok(()) => return ToolPathLookup::Found(candidate),
+            Err(e) if is_enoent(&e) => {
+                if absence.is_none() {
+                    absence = Some(e);
+                }
+            }
+            Err(e) => return ToolPathLookup::Failed(candidate, e),
+        }
+    }
+    ToolPathLookup::Missing(written, absence)
+}
+
+/// 按 `entry_exists`（条目存在探测）依次尝试路径候选，返回首个命中的拼写。
+pub(crate) fn find_path_by_entry(
+    path: &str,
+    cwd: &str,
+    ops: &dyn ToolOperations,
+) -> ToolPathLookup {
+    let candidates = tool_path_candidates(path, cwd);
+    let written = candidates[0].clone();
+    for candidate in candidates {
+        let abs = candidate.absolute_path.to_string_lossy().to_string();
+        if ops.entry_exists(&abs) {
+            return ToolPathLookup::Found(candidate);
+        }
+    }
+    ToolPathLookup::Missing(written, None)
 }
 
 /// 简易图片魔数检测（read 工具内部使用）

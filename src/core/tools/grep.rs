@@ -3,7 +3,7 @@
 use crate::{
     core::{
         tools::{
-            index::{ToolError, ToolResult, relativize_path, resolve_tool_path},
+            index::{ToolError, ToolPathLookup, ToolResult, find_path_by_entry, relativize_path},
             operations::{DEFAULT_TOOL_OPS, ToolOperations},
         },
         tools_manager,
@@ -67,14 +67,22 @@ pub async fn execute_grep_with_ops(
     cwd: &str,
     ops: &dyn ToolOperations,
 ) -> Result<ToolResult, ToolError> {
-    let search_path = resolve_tool_path(path.unwrap_or("."), cwd);
+    let search_path = match find_path_by_entry(path.unwrap_or("."), cwd, ops) {
+        ToolPathLookup::Found(candidate) => candidate.absolute_path,
+        ToolPathLookup::Missing(written, _) => {
+            return Err(ToolError(format!(
+                "Path not found: {}",
+                written.absolute_path.display()
+            )));
+        }
+        ToolPathLookup::Failed(candidate, _) => {
+            return Err(ToolError(format!(
+                "Path not found: {}",
+                candidate.absolute_path.display()
+            )));
+        }
+    };
     let search = search_path.to_string_lossy().to_string();
-    if !ops.exists(&search) {
-        return Err(ToolError(format!(
-            "Path not found: {}",
-            search_path.display()
-        )));
-    }
     let is_directory = ops.stat(&search).map(|s| s.is_dir).unwrap_or(false);
     let context_value = context.filter(|c| *c > 0).unwrap_or(0) as usize;
     let effective_limit = (limit.unwrap_or(GREP_DEFAULT_LIMIT as i64)).max(1) as usize;

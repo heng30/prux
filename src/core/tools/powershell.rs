@@ -18,6 +18,7 @@ use serde_json::json;
 use std::{
     path::PathBuf,
     process::Stdio,
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 use tokio::{io::AsyncReadExt, process::Command};
@@ -27,6 +28,20 @@ use tokio::{io::AsyncReadExt, process::Command};
 ///
 /// 后两级是为了“装了但没加 PATH”的机器：安装目录可能在任意盘、也可能不在 PATH 上。
 pub fn find_powershell() -> Option<PathBuf> {
+    static CACHE: OnceLock<std::sync::Mutex<Option<PathBuf>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(search_powershell()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(path) = guard.as_ref()
+        && path.is_file()
+    {
+        return Some(path.clone());
+    }
+    *guard = search_powershell();
+    guard.clone()
+}
+
+/// 在 PATH / ProgramFiles / SystemRoot 中搜索 PowerShell 可执行文件。
+fn search_powershell() -> Option<PathBuf> {
     let exe = |name: &str| {
         if cfg!(windows) {
             format!("{}.exe", name)
@@ -99,6 +114,9 @@ pub async fn execute_powershell(
     }
 
     let mut cmd = Command::new(ps);
+    if std::env::var_os("POWERSHELL_TELEMETRY_OPTOUT").is_none() {
+        cmd.env("POWERSHELL_TELEMETRY_OPTOUT", "1");
+    }
     cmd.args(["-NoProfile", "-NonInteractive", "-Command"])
         .arg(command)
         .current_dir(&cwd_path)

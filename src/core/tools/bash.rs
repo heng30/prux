@@ -51,8 +51,8 @@ const BASH_COMMAND_ENV_VAR: &str = "PRUX_BASH_COMMAND";
 #[cfg_attr(not(windows), allow(dead_code))]
 const WINDOWS_ENV_COMMAND_RUNNER: &str = r#": "${PRUX_BASH_COMMAND?prux: the command was not passed in PRUX_BASH_COMMAND}"; eval -- "unset PRUX_BASH_COMMAND; $PRUX_BASH_COMMAND""#;
 
-/// bash 可执行文件路径缓存（进程内 PATH 不会变，避免每条命令重复查找）。
-static BASH_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+/// bash 可执行文件路径缓存（进程内 PATH 不会变，避免每条命令重复查找；文件消失时失效重查）。
+static BASH_PATH: OnceLock<StdMutex<Option<PathBuf>>> = OnceLock::new();
 
 /// 运行中 bash 进程注册表：id → (pid, 中止标志)，供 abort_bash 中止使用。
 static BASH_PROCS: OnceLock<StdMutex<HashMap<String, BashProcEntry>>> = OnceLock::new();
@@ -244,31 +244,40 @@ pub fn abort_all_bash() -> usize {
 /// bash 不在 `/bin` 下，而在 `/run/current-system/sw/bin` 等 PATH 目录）；
 /// 找不到时回退传统路径 `/bin/bash`。
 pub(crate) fn find_bash() -> Option<PathBuf> {
-    BASH_PATH
-        .get_or_init(|| {
-            // Windows：先问 PATH 上的 git 它自己的 Git Bash 在哪。Git 装在 Program Files
-            // 之外时容易漏检，而 PATH 里 System32\bash.exe（WSL 启动器）会先命中，
-            // 命令就跑进 WSL 而不是 Git Bash
-            #[cfg(windows)]
-            if let Some(found) = git_bash_path() {
-                return Some(found);
-            }
+    let cache = BASH_PATH.get_or_init(|| StdMutex::new(search_bash()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(path) = guard.as_ref()
+        && is_executable(path)
+    {
+        return Some(path.clone());
+    }
+    *guard = search_bash();
+    guard.clone()
+}
 
-            let path_var = std::env::var_os("PATH");
-            if let Some(paths) = path_var.as_deref().map(std::env::split_paths)
-                && let Some(found) = search_bash_in_paths(paths)
-            {
-                return Some(found);
-            }
+/// 查找 bash：Windows 先问 git 的 Git Bash，再 PATH 逐目录，最后 /bin/bash。
+fn search_bash() -> Option<PathBuf> {
+    // Windows：先问 PATH 上的 git 它自己的 Git Bash 在哪。Git 装在 Program Files
+    // 之外时容易漏检，而 PATH 里 System32\bash.exe（WSL 启动器）会先命中，
+    // 命令就跑进 WSL 而不是 Git Bash
+    #[cfg(windows)]
+    if let Some(found) = git_bash_path() {
+        return Some(found);
+    }
 
-            let fallback = PathBuf::from("/bin/bash");
-            if is_executable(&fallback) {
-                Some(fallback)
-            } else {
-                None
-            }
-        })
-        .clone()
+    let path_var = std::env::var_os("PATH");
+    if let Some(paths) = path_var.as_deref().map(std::env::split_paths)
+        && let Some(found) = search_bash_in_paths(paths)
+    {
+        return Some(found);
+    }
+
+    let fallback = PathBuf::from("/bin/bash");
+    if is_executable(&fallback) {
+        Some(fallback)
+    } else {
+        None
+    }
 }
 
 /// 向 PATH 上的 `git` 询问其 Git Bash 路径（`git var GIT_SHELL_PATH`，Git 2.47+）。

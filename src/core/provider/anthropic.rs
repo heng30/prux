@@ -867,6 +867,13 @@ fn map_anthropic_stop_reason(
             "error",
             Some("Provider stopped with: sensitive".to_string()),
         )),
+        "schema_enforcement_failed" => Ok((
+            "error",
+            Some(
+                "Provider rejected a tool schema (schema_enforcement_failed); retry with non-strict tools"
+                    .to_string(),
+            ),
+        )),
         other => Err(Error::msg(format!(
             "Anthropic unhandled stop reason: {}",
             other

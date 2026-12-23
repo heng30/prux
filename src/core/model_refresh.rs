@@ -21,7 +21,12 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, path::PathBuf, sync::RwLock};
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{Mutex, OnceLock, RwLock},
+};
 
 /// 远程目录服务
 pub const CATALOG_BASE_URL: &str = "https://pi.dev";
@@ -52,6 +57,33 @@ pub enum RefreshStatus {
     Skipped,
 }
 
+/// 每个 provider 在本进程内的目录刷新代次：旧刷新不得覆盖新刷新写入的目录。
+fn refresh_generations() -> &'static Mutex<HashMap<String, u64>> {
+    static GENERATIONS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    GENERATIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 开始一次刷新并返回该 provider 的最新代号。
+fn next_refresh_generation(provider: &str) -> u64 {
+    let mut map = refresh_generations()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let next = map.get(provider).copied().unwrap_or(0) + 1;
+    map.insert(provider.to_string(), next);
+    next
+}
+
+/// 代号仍是当前值才允许写回；更晚开始的刷新已接管时返回 false。
+fn refresh_generation_is_current(provider: &str, generation: u64) -> bool {
+    refresh_generations()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(provider)
+        .copied()
+        .unwrap_or(0)
+        == generation
+}
+
 /// 刷新单个 provider 的远程目录
 /// force=true 时忽略 4h 缓存窗（/login 成功后调用）。
 pub async fn refresh_provider_models(provider: &str, force: bool) -> Result<RefreshStatus> {
@@ -69,6 +101,7 @@ pub async fn refresh_provider_models(provider: &str, force: bool) -> Result<Refr
         }
     }
 
+    let generation = next_refresh_generation(provider);
     let url = catalog_url(provider);
     let client = http::client_builder(None).build()?;
     let mut req = client
@@ -104,6 +137,9 @@ pub async fn refresh_provider_models(provider: &str, force: bool) -> Result<Refr
     if status == 304 {
         // 未变化：动态层已由 stored 提供，只推进缓存窗
         let mut e = stored.clone().unwrap_or_else(|| json!({ "models": [] }));
+        if !refresh_generation_is_current(provider, generation) {
+            return Ok(RefreshStatus::Skipped);
+        }
         if let Some(obj) = e.as_object_mut() {
             obj.insert("checkedAt".into(), json!(checked_at));
         }
@@ -118,6 +154,9 @@ pub async fn refresh_provider_models(provider: &str, force: bool) -> Result<Refr
             obj.insert("lastModified".into(), json!(0));
             obj.remove("etag");
         }
+        if !refresh_generation_is_current(provider, generation) {
+            return Ok(RefreshStatus::Skipped);
+        }
         write_stored_entry(provider, e)?;
         return Ok(RefreshStatus::NotAvailable);
     } else if !status.is_success() {
@@ -126,7 +165,9 @@ pub async fn refresh_provider_models(provider: &str, force: bool) -> Result<Refr
         if let Some(obj) = e.as_object_mut() {
             obj.insert("checkedAt".into(), json!(checked_at));
         }
-        _ = write_stored_entry(provider, e);
+        if refresh_generation_is_current(provider, generation) {
+            _ = write_stored_entry(provider, e);
+        }
         return Err(Error::msg(format!(
             "Model catalog request failed for {}: {}",
             provider, status
@@ -158,6 +199,9 @@ pub async fn refresh_provider_models(provider: &str, force: bool) -> Result<Refr
             .as_object_mut()
             .unwrap()
             .insert("etag".into(), json!(e));
+    }
+    if !refresh_generation_is_current(provider, generation) {
+        return Ok(RefreshStatus::Skipped);
     }
     write_stored_entry(provider, entry)?;
     Ok(RefreshStatus::Updated)

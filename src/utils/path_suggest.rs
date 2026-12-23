@@ -210,11 +210,16 @@ fn candidate_item(rel: &str, is_dir: bool, display_base: &str) -> Candidate {
     } else {
         display_path.clone()
     };
-    let completion = if completion.chars().any(is_autocomplete_separator) {
-        format!("\"{completion}\"")
+    let mut completion = if completion.starts_with('!') {
+        format!("./{completion}")
     } else {
         completion
     };
+    let single_segment_absolute =
+        completion.len() > 1 && completion.starts_with('/') && completion[1..].chars().all(|c| c != '/');
+    if completion.chars().any(is_autocomplete_separator) || single_segment_absolute {
+        completion = format!("\"{completion}\"");
+    }
 
     Candidate {
         name: if is_dir {

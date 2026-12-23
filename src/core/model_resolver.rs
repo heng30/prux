@@ -1466,12 +1466,18 @@ fn default_model_id(provider: &str) -> Option<&'static str> {
 /// 给「只在个别兼容端点上需要」的开关用：这类开关进 `ModelConfig` 要改十几处结构体字面量，
 /// 而 `ModelConfig` 又不透传整个 compat，故按需回查目录。
 pub fn compat_bool(provider: &str, model_id: &str, key: &str, default: bool) -> bool {
+    compat_field(provider, model_id, key)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(default)
+}
+
+/// 读取目录条目 `compat.<key>` 的原始值；条目或字段缺失返回 None。
+pub fn compat_field(provider: &str, model_id: &str, key: &str) -> Option<serde_json::Value> {
     provider_models(provider)
         .iter()
         .find(|m| m.get("id").and_then(|v| v.as_str()) == Some(model_id))
         .and_then(|m| m.get("compat").and_then(|c| c.get(key)))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(default)
+        .cloned()
 }
 
 /// provider 的默认模型：默认模型表优先。

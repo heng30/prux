@@ -309,6 +309,19 @@ pub struct FileScanResult {
     pub items: Vec<SuggestionItem>,
 }
 
+/// `@` 文件补全应用后移除的触发位置：光标仍在该 token 内时用于继续补全目录/文件。
+#[derive(Debug, Clone)]
+pub struct RemovedFileTrigger {
+    /// 触发所在逻辑行下标。
+    pub line: usize,
+    /// token 起始字符列（触发 `@` 被移除后的位置）。
+    pub col: usize,
+    /// 该列之前的行文本（用于确认行未被其它编辑改动）。
+    pub before: String,
+    /// 已插入的补全文本（不含文件后的尾随空格）。
+    pub inserted: String,
+}
+
 /// 输入框候选列表状态（/ 命令、子命令、@ 文件）
 #[derive(Debug, Clone)]
 pub struct Suggestion {
@@ -324,6 +337,8 @@ pub struct Suggestion {
     pub start: usize,
     /// 上次触发时的过滤词（内容未变时保持选中项，避免导航被刷新重置）
     pub query: String,
+    /// 该面板来自移除 `@` 后的文件 token（虚拟触发，替换与候选查询都按 token 起点算）
+    pub virtual_trigger: bool,
 }
 
 impl Suggestion {
@@ -336,6 +351,7 @@ impl Suggestion {
             selected: 0,
             start: 0,
             query: String::new(),
+            virtual_trigger: false,
         }
     }
 
@@ -345,6 +361,7 @@ impl Suggestion {
         self.items.clear();
         self.selected = 0;
         self.query.clear();
+        self.virtual_trigger = false;
     }
 }
 
@@ -535,6 +552,8 @@ pub struct App {
     pub last_suggestion_version: u64,
     /// 进行中的 @ 文件扫描中止开关：新扫描接管或候选关闭时置位，让旧遍历尽快退出
     pub file_scan_cancel: Option<Arc<AtomicBool>>,
+    /// 上一次应用文件补全后移除的 `@` 触发位置（用于目录/文件 token 内继续补全）
+    pub removed_file_trigger: Option<RemovedFileTrigger>,
     /// 模态选择面板
     pub panel: Panel,
     /// 上一帧仍开着的扩展提问面板 id（`PanelKind::Custom`）。
@@ -984,6 +1003,7 @@ impl App {
             suggestion: Suggestion::new(),
             last_suggestion_version: 0,
             file_scan_cancel: None,
+            removed_file_trigger: None,
             panel: Panel::new(),
             active_ask_id: None,
             system_messages: Vec::new(),

@@ -618,6 +618,24 @@ fn find_extension_tool(name: &str) -> Option<ExtensionTool> {
         .find_map(|ext| ext.tools().into_iter().find(|t| t.name == name))
 }
 
+/// 模型直接调用一个「只由 codemode 脚本可达」的工具时的错误文案：
+/// 工具存在但不在本次直接调用集合（codemode 暴露的 MCP 工具、未加载的 deferred 工具等）。
+fn missing_tool_direct_call_error(name: &str) -> String {
+    if core::extensions::is_extension_enabled(codemode::TOOL_NAME)
+        && let Some(tool) = find_extension_tool(name)
+        && matches!(
+            tool.exposure,
+            ToolExposure::Codemode | ToolExposure::Deferred | ToolExposure::Hidden
+        )
+        && !(tool.exposure == ToolExposure::Deferred && is_deferred_tool_activated(name))
+    {
+        return format!(
+            "Tool {name} is not available as a direct tool call: call it from a codemode script, as `await tools.{name}(args)`"
+        );
+    }
+    format!("Tool {} not found", name)
+}
+
 /// 一次性告警去重（进程级）：key 首次出现返回 `true`。
 fn note_warning_once(key: &str) -> bool {
     /// 进程级告警去重集合，记录已经告警过的 key。
@@ -2543,6 +2561,8 @@ impl Agent {
             "please retry your request",
             // gRPC provider（如 NVIDIA NIM）
             "resourceexhausted",
+            // Anthropic 严格工具 schema 被拒：下一次请求改发非严格工具
+            "schema_enforcement_failed",
         ];
         RETRYABLE.iter().any(|p| m.contains(p))
             || Self::contains_http_status_code(&m)
@@ -2834,7 +2854,7 @@ impl Agent {
             // 工具不存在（prepareToolCall 未找到 → "Tool N not found" 立即错误）
             let tools_index = ToolIndex::resolve(injected, &name);
             if !tools_index.exists() {
-                immediate = Some(format!("Tool {} not found", name));
+                immediate = Some(missing_tool_direct_call_error(&name));
             } else if let Some(err) = arguments_error.as_deref() {
                 // 模型给的参数不是合法 JSON：直接把原文回给模型，不拿「解析到的那部分字段」执行。
                 immediate = Some(format!(

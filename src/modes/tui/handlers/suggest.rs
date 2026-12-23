@@ -8,7 +8,7 @@ use crate::{
     modes::{
         slash,
         tui::{
-            app::{App, FileScanResult, SuggestionItem, SuggestionKind},
+            app::{App, FileScanResult, RemovedFileTrigger, SuggestionItem, SuggestionKind},
             run_in_event_loop,
         },
     },
@@ -72,6 +72,7 @@ impl App {
         self.suggestion.selected = 0;
         self.suggestion.start = start;
         self.suggestion.query = query;
+        self.suggestion.virtual_trigger = false;
     }
 }
 
@@ -102,6 +103,16 @@ impl App {
         let col = self.editor.cursor_col.min(line.chars().count());
         let prefix: String = line.chars().take(col).collect();
 
+        // 已应用 `@` 文件补全且光标仍在补全 token 内：把移除的 `@` 放回视图再查候选，
+        // 让目录/文件可以继续补全；实际文本不写回 `@`。
+        let (prefix, virtual_file) = match self.file_completion_view(&line, col) {
+            Some((view, _)) => (view, true),
+            None => (prefix, false),
+        };
+        if virtual_file && self.refresh_file_suggestions(&prefix, true) {
+            return;
+        }
+
         // /history：精确 `/history` 或 `/history <关键词>` 时实时过滤历史。
         // 必须排在命令候选之前：`/history` 不含空白，否则会被命令候选分支吃掉，
         // 留下一个「按 Enter 没反应」的死胡同。`/hist` 等未完成的写法仍走命令候选提示。
@@ -123,7 +134,7 @@ impl App {
         }
 
         // @ 文件：光标前最后一个 @ 之后无空白；后台 ignore 遍历，回传主循环应用
-        if self.refresh_file_suggestions(&prefix) {
+        if self.refresh_file_suggestions(&prefix, false) {
             return;
         }
 
@@ -237,8 +248,33 @@ impl App {
         true
     }
 
-    /// 刷新 @ 文件候选：后台 ignore 遍历（spawn_blocking），回传主循环应用；已派发返回 true
-    fn refresh_file_suggestions(&mut self, prefix: &str) -> bool {
+    /// 把移除的 `@` 触发放回视图，返回 `(虚拟前缀, token 起点)`；上下文失效返回 None。
+    fn file_completion_view(&self, line: &str, col: usize) -> Option<(String, usize)> {
+        let ctx = self.removed_file_trigger.as_ref()?;
+        if ctx.line != self.editor.cursor_line {
+            return None;
+        }
+        let chars: Vec<char> = line.chars().collect();
+        if col > chars.len() || ctx.col > col || ctx.col > chars.len() {
+            return None;
+        }
+        let before: String = chars[..ctx.col].iter().collect();
+        if before != ctx.before {
+            return None;
+        }
+        let token: String = chars[ctx.col..col].iter().collect();
+        if !token.starts_with(&ctx.inserted)
+            || token.is_empty()
+            || token.chars().any(is_autocomplete_separator)
+        {
+            return None;
+        }
+        Some((format!("{}@{}", ctx.before, token), ctx.col))
+    }
+
+    /// 刷新 @ 文件候选：后台 ignore 遍历（spawn_blocking），回传主循环应用；已派发返回 true。
+    /// `virtual_trigger` 为 true 表示 `@` 已被移除，前缀是补回 `@` 的视图。
+    fn refresh_file_suggestions(&mut self, prefix: &str, virtual_trigger: bool) -> bool {
         if let Some(at) = prefix.rfind('@') {
             // `@` 必须在 token 起始（行首/分隔符后，允许 `(` `[` `{` `<` 反引号包装）：避免 `user@example.com` 误触发
             if at > 0 && !is_at_token_start(prefix, at) {
@@ -271,6 +307,7 @@ impl App {
                             mentions,
                             false,
                         );
+                        self.suggestion.virtual_trigger = virtual_trigger;
                     }
                     return true;
                 }
@@ -283,6 +320,7 @@ impl App {
                         mentions,
                         false,
                     );
+                    self.suggestion.virtual_trigger = virtual_trigger;
                 }
 
                 // 目录遍历是同步阻塞 IO/CPU：必须走 blocking 线程池，否则会占住
@@ -356,6 +394,10 @@ impl App {
 
         let col = self.editor.cursor_col.min(line.chars().count());
         let prefix: String = line.chars().take(col).collect();
+        let (prefix, virtual_trigger) = match self.file_completion_view(&line, col) {
+            Some((view, _)) => (view, true),
+            None => (prefix, false),
+        };
 
         // 当前光标前必须还存在触发符 @，且其位置与派发扫描时一致；
         // 否则是过期结果（例如用户已清空该行、或把 @ 删掉了）：
@@ -384,6 +426,7 @@ impl App {
                 self.suggestion.deselect();
             } else {
                 self.show_suggestions(result.kind, result.start, result.query, mentions, false);
+                self.suggestion.virtual_trigger = virtual_trigger;
             }
             return;
         }
@@ -391,6 +434,7 @@ impl App {
         let mut items = mentions;
         items.extend(result.items);
         self.show_suggestions(result.kind, result.start, result.query, items, false);
+        self.suggestion.virtual_trigger = virtual_trigger;
     }
 
     /// Ctrl+J：下一条（到底部回绕到顶部）
@@ -444,6 +488,11 @@ impl App {
             return;
         }
 
+        // 扩展 `@handle` 提及仍保留触发 `@`（insert 不含 `@`）；文件路径补全移除 `@`。
+        let keep_at = item.name.starts_with('@')
+            && !item.insert.starts_with('@')
+            && item.insert == item.name[1..];
+        let is_file = self.suggestion.kind == SuggestionKind::Files && !keep_at;
         let replacement = item.insert;
         let suffix = match self.suggestion.kind {
             // 命令与子命令都补一个尾随空格，便于继续输入（子命令补完后即退出面板）
@@ -470,34 +519,72 @@ impl App {
             .unwrap_or_default();
         let col = self.editor.cursor_col.min(line_chars.len());
         let start = self.suggestion.start.min(col.saturating_sub(1));
+        let virtual_file = self.suggestion.kind == SuggestionKind::Files
+            && self.suggestion.virtual_trigger
+            && is_file;
 
         // 候选激活后编辑器内容可能已被改动（清空整行、删除触发符、异步结果回填等），
         // 此时 start 可能越界或指向别处：直接放弃应用，避免索引越界 panic。
-        if col == 0
-            || start >= line_chars.len()
-            || start >= col
-            || line_chars[start] != expected_trigger
-        {
+        let trigger_ok = if is_file {
+            if virtual_file {
+                start < col && self.removed_file_trigger.is_some()
+            } else {
+                start < col && line_chars.get(start) == Some(&'@')
+            }
+        } else {
+            start < col && line_chars.get(start) == Some(&expected_trigger)
+        };
+        if col == 0 || !trigger_ok {
             self.suggestion.deselect();
             return;
         }
+        // 文件补全：query 里出现分隔符说明光标已离开路径 token，关闭面板不改文本。
+        if is_file {
+            let query_start = if virtual_file { start } else { start + 1 };
+            if line_chars[query_start.min(col)..col]
+                .iter()
+                .any(|c| is_autocomplete_separator(*c))
+            {
+                self.suggestion.deselect();
+                return;
+            }
+        }
 
-        let trigger = line_chars[start];
+        let line_ref = self.editor.cursor_line;
+        let mut new_chars: Vec<char> = line_chars[..start].to_vec();
+        let new_col;
+        let context = if is_file {
+            new_chars.extend(replacement.chars());
+            new_chars.extend(suffix.chars());
+            new_chars.extend_from_slice(&line_chars[col..]);
+            new_col = start + replacement.chars().count() + suffix.chars().count();
+            if replacement.ends_with('/') && suffix.is_empty() {
+                Some(RemovedFileTrigger {
+                    line: line_ref,
+                    col: start,
+                    before: line_chars[..start].iter().collect(),
+                    inserted: replacement.clone(),
+                })
+            } else {
+                None
+            }
+        } else {
+            let trigger = line_chars[start];
+            new_chars.push(trigger);
+            new_chars.extend(replacement.chars());
+            new_chars.extend(suffix.chars());
+            new_chars.extend_from_slice(&line_chars[col..]);
+            new_col = start + 1 + replacement.chars().count() + suffix.chars().count();
+            None
+        };
+
         let editor = &mut self.editor;
-        let new_chars: Vec<char> = line_chars[..start]
-            .iter()
-            .copied()
-            .chain(std::iter::once(trigger))
-            .chain(replacement.chars())
-            .chain(suffix.chars())
-            .chain(line_chars[col..].iter().copied())
-            .collect();
-
-        editor.lines[editor.cursor_line] = new_chars.into_iter().collect();
-        editor.cursor_col = start + 1 + replacement.chars().count() + suffix.chars().count();
+        editor.lines[line_ref] = new_chars.into_iter().collect();
+        editor.cursor_col = new_col;
         // 补全也是一次内容变化：递增版本让随后的 refresh 重算候选
         // （Tab 补全 `/goal ` 后立即弹出子命令面板依赖这一点）
         editor.content_changed();
+        self.removed_file_trigger = context;
         self.suggestion.deselect();
     }
 }
@@ -1062,8 +1149,8 @@ mod tests {
         a.apply_suggestion();
         assert_eq!(
             a.editor.text(),
-            "see @file.txt ",
-            "文件补全后应加空格（对齐 pi）"
+            "see file.txt ",
+            "文件补全写入纯路径并加空格（@ 触发符被替换掉）"
         );
         assert!(!a.suggestion.active);
     }

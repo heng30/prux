@@ -17,6 +17,7 @@ use crate::{
     core::{latex, markdown_table, mermaid},
     modes::tui::theme::Theme,
     utils::display::{char_width, display_width, grapheme_width},
+    utils::{http, paths},
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::{
@@ -519,6 +520,60 @@ fn is_html_comment(html: &str) -> bool {
     trimmed.starts_with("<!--") && trimmed.ends_with("-->")
 }
 
+/// 把链接目标解析为可打开 URL：http/https/mailto/file 原样，存在的相对/绝对文件转 `file://`，
+/// 不存在的路径与未知 scheme 返回 None（按纯文本渲染）。
+fn resolve_link_href(href: &str) -> Option<String> {
+    let href = href.trim();
+    if href.is_empty() {
+        return None;
+    }
+    let lower = href.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("file://")
+    {
+        return Some(href.to_string());
+    }
+    // 伪装成路径的 Windows 盘符允许继续当路径；其它 scheme 不可打开。
+    if let Some(colon) = href.find(':') {
+        let scheme_like = href[..colon]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        let is_drive = cfg!(windows) && colon == 1;
+        if scheme_like && !is_drive {
+            return None;
+        }
+    }
+    let path_part = strip_line_suffix(href);
+    let cwd = paths::cwd().to_string_lossy().to_string();
+    let path = paths::resolve_path(path_part, &cwd);
+    if path.is_file() {
+        let uri = http::path_to_uri(&path);
+        (!uri.is_empty()).then_some(uri)
+    } else {
+        None
+    }
+}
+
+/// 去掉文件链接末尾的 `:line` / `:line:col` 后缀。
+fn strip_line_suffix(path: &str) -> &str {
+    let mut rest = path;
+    let mut cut = path.len();
+    for _ in 0..2 {
+        let Some(colon) = rest.rfind(':') else { break };
+        let suffix = &rest[colon + 1..];
+        if !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) {
+            cut = cut.min(rest.len() - (rest.len() - colon));
+            rest = &rest[..colon];
+            let _ = cut;
+        } else {
+            break;
+        }
+    }
+    rest
+}
+
 fn link_target(url_part: &str, text: &str) -> String {
     let trimmed = url_part
         .trim()
@@ -531,11 +586,12 @@ fn link_target(url_part: &str, text: &str) -> String {
         trimmed
     };
 
-    if !url.contains(':') && url.contains('@') && !url.contains(char::is_whitespace) {
+    let raw = if !url.contains(':') && url.contains('@') && !url.contains(char::is_whitespace) {
         format!("mailto:{url}")
     } else {
         url.to_string()
-    }
+    };
+    resolve_link_href(&raw).unwrap_or(raw)
 }
 
 impl MdRenderer<'_> {
@@ -964,12 +1020,19 @@ impl MdRenderer<'_> {
     /// `Cell::symbol`），支持 OSC8 的终端里可直接点击；消息区的可点击性仍由
     /// 「可见文本 + 鼠标命中区域」承担。
     fn render_link_spans(&self, text: String, href: &str) -> Spans {
+        let Some(resolved) = resolve_link_href(href) else {
+            // 终端打不开/目标不存在的链接按纯文本渲染，并把目标附在文本后。
+            return vec![
+                Span::raw(text),
+                Span::styled(format!(" ({href})"), self.style(MD_LINK_URL)),
+            ];
+        };
         let href_cmp = href.strip_prefix("mailto:").unwrap_or(href);
 
         if text != href && text != href_cmp {
             vec![
                 Span::styled(text, self.style(MD_LINK).add_modifier(Modifier::UNDERLINED)),
-                Span::styled(format!(" ({})", href), self.style(MD_LINK_URL)),
+                Span::styled(format!(" ({resolved})"), self.style(MD_LINK_URL)),
             ]
         } else {
             vec![Span::styled(
