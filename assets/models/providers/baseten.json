@@ -16,7 +16,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 262144,
+    "maxTokens": 384000,
     "thinkingLevelMap": {
       "off": "none",
       "minimal": null,
@@ -138,6 +138,106 @@
     },
     "type": "chat"
   },
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    "name": "DeepSeek V4.1 Flash 1214",
+    "api": "openai-completions",
+    "provider": "baseten",
+    "baseUrl": "https://inference.baseten.co/v1",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "cost": {
+      "input": 0.25,
+      "output": 1,
+      "cacheRead": 0.005,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1048576,
+    "maxTokens": 262144,
+    "thinkingLevelMap": {
+      "off": "none",
+      "minimal": null,
+      "low": "low",
+      "medium": null,
+      "high": "high",
+      "xhigh": null,
+      "max": "max"
+    },
+    "compat": {
+      "supportsStrictMode": true,
+      "supportsStore": false,
+      "supportsReasoningEffort": true,
+      "supportsUsageInStreaming": true,
+      "maxTokensField": "max_tokens",
+      "sendSessionAffinityHeaders": true,
+      "supportsLongCacheRetention": false,
+      "thinkingFormat": "openai"
+    },
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast": {
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast",
+    "name": "DeepSeek V4.1 Flash 1214 Fast",
+    "api": "openai-completions",
+    "provider": "baseten",
+    "baseUrl": "https://inference.baseten.co/v1",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "cost": {
+      "input": 0.5,
+      "output": 2,
+      "cacheRead": 0.01,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1048576,
+    "maxTokens": 262144,
+    "thinkingLevelMap": {
+      "off": "none",
+      "minimal": null,
+      "low": "low",
+      "medium": null,
+      "high": "high",
+      "xhigh": null,
+      "max": "max"
+    },
+    "compat": {
+      "supportsStrictMode": true,
+      "supportsStore": false,
+      "supportsReasoningEffort": true,
+      "supportsUsageInStreaming": true,
+      "maxTokensField": "max_tokens",
+      "sendSessionAffinityHeaders": true,
+      "supportsLongCacheRetention": false,
+      "thinkingFormat": "openai"
+    },
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
   "meta-models/muse-spark-open": {
     "id": "meta-models/muse-spark-open",
     "name": "Muse Spark Open",
@@ -156,7 +256,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 1048576,
+    "maxTokens": 131072,
     "thinkingLevelMap": {
       "off": null,
       "minimal": null,
@@ -206,7 +306,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 262144,
+    "maxTokens": 131072,
     "thinkingLevelMap": {
       "off": "none",
       "minimal": null,
@@ -256,7 +356,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 1048576,
+    "maxTokens": 131072,
     "thinkingLevelMap": {
       "off": "none",
       "minimal": null,
@@ -359,8 +459,8 @@
       "cacheRead": 0.1,
       "cacheWrite": 0
     },
-    "contextWindow": 128072,
-    "maxTokens": 128072,
+    "contextWindow": 131072,
+    "maxTokens": 131072,
     "thinkingLevelMap": {
       "off": "none",
       "minimal": "minimal",
@@ -438,7 +538,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 262144,
+    "maxTokens": 131072,
     "thinkingLevelMap": {
       "off": "none",
       "minimal": null,
@@ -483,7 +583,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 262144,
+    "maxTokens": 131072,
     "thinkingLevelMap": {
       "off": null,
       "minimal": null,
@@ -533,7 +633,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 262144,
+    "maxTokens": 131072,
     "thinkingLevelMap": {
       "off": null,
       "minimal": null,
@@ -583,7 +683,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 131072,
+    "maxTokens": 524288,
     "thinkingLevelMap": {
       "off": null,
       "minimal": null,
@@ -633,7 +733,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 262144,
+    "maxTokens": 131072,
     "thinkingLevelMap": {
       "off": null,
       "minimal": null,
