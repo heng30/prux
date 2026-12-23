@@ -307,6 +307,17 @@ struct ResizeDrag {
 }
 
 /// GUI 根视图。
+/// `@` 文件补全采纳后移除触发符的位置：光标仍在同一路径 token 内时继续补全。
+#[derive(Debug, Clone)]
+pub struct RemovedFileTrigger {
+    /// 已插入路径在全文中的起始字节偏移（原触发 `@` 被移除后的位置）。
+    pub start: usize,
+    /// 该偏移之前的全文文本（确认路径之外的文本未被改动）。
+    pub before: String,
+    /// 已插入的候选路径（目录带尾随 `/`，不含尾随空格）。
+    pub inserted: String,
+}
+
 pub struct GuiApp {
     /// 设计令牌（明/暗两套）
     theme: Theme,
@@ -387,6 +398,8 @@ pub struct GuiApp {
     suggest_dismissed: Option<usize>,
     /// 进行中的 `@` 补全扫描的中止开关（换查询时作废旧扫描）
     file_scan_cancel: Option<Arc<AtomicBool>>,
+    /// 上一次应用文件补全后移除 `@` 触发的位置（目录内继续补全用）
+    removed_file_trigger: Option<RemovedFileTrigger>,
     /// 当前工作目录的 git 分支（非仓库为 None）
     branch: Option<String>,
     /// 上一次切换的条目与时间（面板重建后鼠标抬起会再触发一次 click，挡掉重复）
@@ -564,6 +577,7 @@ impl GuiApp {
             flow_height: Rc::new(Cell::new(None)),
             suggest: None,
             file_scan_cancel: None,
+            removed_file_trigger: None,
             branch: None,
             last_toggle: None,
             extensions_draft: None,

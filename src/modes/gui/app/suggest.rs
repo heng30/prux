@@ -3,7 +3,11 @@
 //! 拆自 [`super::app`]：候选数据来自 [`super::suggest`]，这里只管交互状态。
 
 use super::*;
-use crate::{core, modes::slash, utils::path_suggest};
+use crate::{
+    core,
+    modes::slash,
+    utils::path_suggest::{self, is_autocomplete_separator},
+};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering as AtomicOrdering},
@@ -53,23 +57,34 @@ impl GuiApp {
         }
 
         let before = self.editor.text_before_cursor();
-        // `/history …` 优先：它也是行首 `/`，不先拦就会被当成命令候选（一敲空格就空面板）
-        let detected = match suggest_engine::detect_history(&before) {
-            Some((start, query)) => Some((Trigger::History, start, String::new(), query)),
-            None => match suggest_engine::detect(&before) {
-                Some((trigger, start, query)) => Some((trigger, start, String::new(), query)),
-                // `/命令 ` 后的第一个词：扩展命令声明了子命令才弹二级候选
-                None => suggest_engine::detect_subcommand(&before).and_then(
-                    |(start, command, query)| {
-                        (!subcommand_defs(&command).is_empty()).then_some((
-                            Trigger::Subcommand,
-                            start,
-                            command,
-                            query,
-                        ))
-                    },
-                ),
-            },
+        // 已应用 `@` 文件补全且光标仍在 token 内：把移除的 `@` 放回视图再查候选，
+        // 让目录/文件可以继续补全；实际文本不写回 `@`。
+        let detected = if let Some((view, start)) = self.file_completion_view(&before) {
+            Some((
+                Trigger::File,
+                start,
+                String::new(),
+                view[start + 1..].to_string(),
+            ))
+        } else {
+            // `/history …` 优先：它也是行首 `/`，不先拦就会被当成命令候选（一敲空格就空面板）
+            match suggest_engine::detect_history(&before) {
+                Some((start, query)) => Some((Trigger::History, start, String::new(), query)),
+                None => match suggest_engine::detect(&before) {
+                    Some((trigger, start, query)) => Some((trigger, start, String::new(), query)),
+                    // `/命令 ` 后的第一个词：扩展命令声明了子命令才弹二级候选
+                    None => suggest_engine::detect_subcommand(&before).and_then(
+                        |(start, command, query)| {
+                            (!subcommand_defs(&command).is_empty()).then_some((
+                                Trigger::Subcommand,
+                                start,
+                                command,
+                                query,
+                            ))
+                        },
+                    ),
+                },
+            }
         };
 
         let Some((trigger, start, command, query)) = detected else {
@@ -117,6 +132,19 @@ impl GuiApp {
         } else {
             self.refresh_suggest(cx);
         }
+    }
+
+    /// 当前文本是否来自移除 `@` 后的文件 token：返回 `(补回 @ 的视图, token 起点字节)`。
+    fn file_completion_view(&self, text_before: &str) -> Option<(String, usize)> {
+        completion_view(self.removed_file_trigger.as_ref(), text_before)
+    }
+
+    /// 这次补全面板是否建立在已移除 `@` 的目录 token 上。
+    fn is_virtual_file_trigger(&self, trigger: Trigger, start: usize) -> bool {
+        trigger == Trigger::File
+            && self
+                .file_completion_view(&self.editor.text_before_cursor())
+                .is_some_and(|(_, virtual_start)| virtual_start == start)
     }
 
     /// 重算候选并写回面板状态（`start`/`trigger` 由触发时定下，之后不变）。
@@ -200,6 +228,7 @@ impl GuiApp {
             .unwrap_or(0);
 
         let selected = keep.min(items.len().saturating_sub(1));
+        let virtual_trigger = self.is_virtual_file_trigger(trigger, start);
         self.suggest = Some(Suggest {
             trigger,
             start,
@@ -207,6 +236,7 @@ impl GuiApp {
             query,
             items,
             selected,
+            virtual_trigger,
         });
     }
 
@@ -251,12 +281,16 @@ impl GuiApp {
                 }
             }
             None => {
-                if !pending_scan_matches(
-                    suggest_engine::detect(&self.editor.text_before_cursor()),
-                    self.suggest_dismissed,
-                    start,
-                    &query,
-                ) {
+                let before = self.editor.text_before_cursor();
+                let detected = match self.file_completion_view(&before) {
+                    Some((view, virtual_start)) => Some((
+                        Trigger::File,
+                        virtual_start,
+                        view[virtual_start + 1..].to_string(),
+                    )),
+                    None => suggest_engine::detect(&before),
+                };
+                if !pending_scan_matches(detected, self.suggest_dismissed, start, &query) {
                     return;
                 }
             }
@@ -285,6 +319,7 @@ impl GuiApp {
                 if !query.is_empty() {
                     self.suggest_input.insert(&query);
                 }
+                let virtual_trigger = self.is_virtual_file_trigger(Trigger::File, start);
                 self.suggest = Some(Suggest {
                     trigger: Trigger::File,
                     start,
@@ -292,6 +327,7 @@ impl GuiApp {
                     query,
                     items,
                     selected: 0,
+                    virtual_trigger,
                 });
             }
         }
@@ -310,6 +346,7 @@ impl GuiApp {
         let text = match suggest.trigger {
             Trigger::Command => format!("/{input}"),
             Trigger::Subcommand => format!("/{} {input}", suggest.command),
+            Trigger::File if suggest.virtual_trigger => input,
             Trigger::File => format!("@{input}"),
             Trigger::History => format!("/history {input}").trim_end().to_string(),
         };
@@ -380,18 +417,33 @@ impl GuiApp {
             && suggest_engine::history_action(&item.insert).is_some();
 
         // 子命令把 `/命令 查询词` 整段重写：命令名与子命令不会因重复采纳粘在一起
+        let is_file = suggest.trigger == Trigger::File;
         let insert = match suggest.trigger {
             Trigger::Subcommand => format!("/{} {} ", suggest.command, item.insert),
             Trigger::Command => format!("{} ", item.insert),
             // 目录不带尾随空格，便于接着补全它的子路径（同 TUI）
-            Trigger::File if item.insert.ends_with('/') => format!("@{}", item.insert),
-            Trigger::File => format!("@{} ", item.insert),
+            Trigger::File => file_completion_insert(&item.insert),
             // 历史：整行替换成 prompt 原文，不加尾随空格
             Trigger::History if action => format!("/history {}", item.insert),
             Trigger::History => item.insert.clone(),
         };
+        let before_path = self
+            .editor
+            .text()
+            .get(..start)
+            .unwrap_or_default()
+            .to_string();
 
         self.editor.replace_byte_range(start..end, &insert);
+        self.removed_file_trigger = if is_file && item.insert.ends_with('/') {
+            Some(RemovedFileTrigger {
+                start,
+                before: before_path,
+                inserted: item.insert.clone(),
+            })
+        } else {
+            None
+        };
         self.suggest = None;
         // 填回去的 `/history @clear` 行首仍是同一个触发词：不压住这一位置，
         // 紧接着的重算会立刻把面板弹回来
@@ -414,6 +466,7 @@ impl GuiApp {
         let input = self.suggest_input.text();
         let text = match suggest.trigger {
             Trigger::Command => format!("/{input} "),
+            Trigger::File if suggest.virtual_trigger => format!("{input} "),
             Trigger::File => format!("@{input} "),
             Trigger::Subcommand => format!("/{} {input} ", suggest.command),
             // 历史面板里没候选时没什么可补的，原样收手（别把 `/history …` 当 prompt 留下）
@@ -447,5 +500,67 @@ impl GuiApp {
 
         self.apply_suggestion(cx);
         cx.notify();
+    }
+}
+
+/// 文件候选写回输入框的文本：目录保留尾随 `/` 便于继续补全，文件后补一个空格。
+fn file_completion_insert(insert: &str) -> String {
+    if insert.ends_with('/') {
+        insert.to_string()
+    } else {
+        format!("{insert} ")
+    }
+}
+
+/// 已移除 `@` 的文件 token 视图：上下文仍匹配当前文本时把 `@` 补回，供继续扫描内部路径。
+fn completion_view(ctx: Option<&RemovedFileTrigger>, text_before: &str) -> Option<(String, usize)> {
+    let ctx = ctx?;
+    let end = text_before.len();
+    if end < ctx.start || !text_before.starts_with(&ctx.before) {
+        return None;
+    }
+    let token = &text_before[ctx.start..];
+    if token.is_empty()
+        || !token.starts_with(&ctx.inserted)
+        || token.chars().any(is_autocomplete_separator)
+    {
+        return None;
+    }
+    Some((format!("{}@{}", ctx.before, token), ctx.start))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 目录补全后继续补全：路径本身以 `@` 开头时也保留字面 `@`，只补回被移除的触发符。
+    #[test]
+    fn completion_view_keeps_literal_at_in_path() {
+        let ctx = RemovedFileTrigger {
+            start: 0,
+            before: String::new(),
+            inserted: "@types/".to_string(),
+        };
+        assert_eq!(
+            completion_view(Some(&ctx), "@types/g"),
+            Some((format!("@{}", "@types/g"), 0))
+        );
+        assert_eq!(
+            completion_view(Some(&ctx), "types/g"),
+            None,
+            "字面 @ 被删掉后不再沿用上下文"
+        );
+    }
+
+    /// 补全写回输入框时不再带触发 `@`；目录不补空格，文件补一个空格。
+    #[test]
+    fn file_inserts_are_plain_paths() {
+        for (insert, expected) in [
+            ("src/main.rs", "src/main.rs "),
+            ("src/", "src/"),
+            ("@types/global.d.ts", "@types/global.d.ts "),
+        ] {
+            assert_eq!(file_completion_insert(insert), expected);
+        }
     }
 }

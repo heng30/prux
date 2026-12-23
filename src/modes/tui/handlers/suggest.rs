@@ -105,11 +105,11 @@ impl App {
 
         // 已应用 `@` 文件补全且光标仍在补全 token 内：把移除的 `@` 放回视图再查候选，
         // 让目录/文件可以继续补全；实际文本不写回 `@`。
-        let (prefix, virtual_file) = match self.file_completion_view(&line, col) {
-            Some((view, _)) => (view, true),
-            None => (prefix, false),
+        let (prefix, virtual_start) = match self.file_completion_view(&line, col) {
+            Some((view, start)) => (view, Some(start)),
+            None => (prefix, None),
         };
-        if virtual_file && self.refresh_file_suggestions(&prefix, true) {
+        if virtual_start.is_some() && self.refresh_file_suggestions(&prefix, virtual_start) {
             return;
         }
 
@@ -134,7 +134,7 @@ impl App {
         }
 
         // @ 文件：光标前最后一个 @ 之后无空白；后台 ignore 遍历，回传主循环应用
-        if self.refresh_file_suggestions(&prefix, false) {
+        if self.refresh_file_suggestions(&prefix, None) {
             return;
         }
 
@@ -273,88 +273,84 @@ impl App {
     }
 
     /// 刷新 @ 文件候选：后台 ignore 遍历（spawn_blocking），回传主循环应用；已派发返回 true。
-    /// `virtual_trigger` 为 true 表示 `@` 已被移除，前缀是补回 `@` 的视图。
-    fn refresh_file_suggestions(&mut self, prefix: &str, virtual_trigger: bool) -> bool {
-        if let Some(at) = prefix.rfind('@') {
-            // `@` 必须在 token 起始（行首/分隔符后，允许 `(` `[` `{` `<` 反引号包装）：避免 `user@example.com` 误触发
-            if at > 0 && !is_at_token_start(prefix, at) {
-                return false;
-            }
-
-            let at_char = prefix[..at].chars().count();
-            let rest: String = prefix.chars().skip(at_char + 1).collect();
-
-            if !rest.contains(is_autocomplete_separator) {
-                let cwd = self.cwd.clone();
-                let query = rest.clone();
-                let start = at_char;
-
-                // 本次刷新接管 @：作废上一次扫描（用户继续输入时旧 walk 尽快退出）
-                self.cancel_file_scan();
-
-                // 扩展名册候选（子代理 `@handle` / 命令实参）：同步、立即显示（不等扫描）
-                let (mentions, exclusive) = mention_candidates(&query, prefix);
-                if exclusive {
-                    // 命令实参补全（如 `/agents stop @`、`/agents enable @`）：
-                    // 只展示这些候选，不扫描/并入文件（id / 类型名与文件名无关）。
-                    if mentions.is_empty() {
-                        self.suggestion.deselect();
-                    } else {
-                        self.show_suggestions(
-                            SuggestionKind::Files,
-                            start,
-                            query.clone(),
-                            mentions,
-                            false,
-                        );
-                        self.suggestion.virtual_trigger = virtual_trigger;
-                    }
-                    return true;
+    /// `virtual_start` 为 Some(字符列) 表示 `@` 已被移除，前缀是补回 `@` 的视图，
+    /// 触发位置固定在该列（路径本身以 `@` 开头时不能靠 `rfind('@')` 找触发符）。
+    fn refresh_file_suggestions(&mut self, prefix: &str, virtual_start: Option<usize>) -> bool {
+        let at_char = match virtual_start {
+            Some(start) => start,
+            None => {
+                let Some(at) = prefix.rfind('@') else {
+                    return false;
+                };
+                // `@` 必须在 token 起始（行首/分隔符后，允许 `(` `[` `{` `<` 反引号包装）：避免 `user@example.com` 误触发
+                if at > 0 && !is_at_token_start(&prefix, at) {
+                    return false;
                 }
-
-                if !mentions.is_empty() {
-                    self.show_suggestions(
-                        SuggestionKind::Files,
-                        start,
-                        query.clone(),
-                        mentions,
-                        false,
-                    );
-                    self.suggestion.virtual_trigger = virtual_trigger;
-                }
-
-                // 目录遍历是同步阻塞 IO/CPU：必须走 blocking 线程池，否则会占住
-                // runtime worker（多核下尚可，小机器上几个并发扫描就能饿死 UI 事件）
-                let cancel = Arc::new(AtomicBool::new(false));
-                self.file_scan_cancel = Some(Arc::clone(&cancel));
-                tokio::task::spawn_blocking(move || {
-                    let items: Vec<SuggestionItem> =
-                        path_suggest::candidates(&query, &cwd, SCAN_TOP_N, &cancel)
-                            .into_iter()
-                            .map(|candidate| SuggestionItem {
-                                name: candidate.name,
-                                description: candidate.display,
-                                insert: candidate.insert,
-                            })
-                            .collect();
-                    if cancel.load(AtomicOrdering::Relaxed) {
-                        return; // 已被更新的扫描取代：不投递过期结果
-                    }
-
-                    _ = run_in_event_loop(move |ui| {
-                        ui.apply_file_scan_result(FileScanResult {
-                            kind: SuggestionKind::Files,
-                            start,
-                            query,
-                            items,
-                        })
-                    });
-                });
-
-                return true;
+                prefix[..at].chars().count()
             }
+        };
+        let virtual_trigger = virtual_start.is_some();
+        let rest: String = prefix.chars().skip(at_char + 1).collect();
+
+        if rest.contains(is_autocomplete_separator) {
+            return false;
         }
-        false
+
+        let cwd = self.cwd.clone();
+        let query = rest.clone();
+        let start = at_char;
+
+        // 本次刷新接管 @：作废上一次扫描（用户继续输入时旧 walk 尽快退出）
+        self.cancel_file_scan();
+
+        // 扩展名册候选（子代理 `@handle` / 命令实参）：同步、立即显示（不等扫描）
+        let (mentions, exclusive) = mention_candidates(&query, prefix);
+        if exclusive {
+            // 命令实参补全（如 `/agents stop @`、`/agents enable @`）：
+            // 只展示这些候选，不扫描/并入文件（id / 类型名与文件名无关）。
+            if mentions.is_empty() {
+                self.suggestion.deselect();
+            } else {
+                self.show_suggestions(SuggestionKind::Files, start, query.clone(), mentions, false);
+                self.suggestion.virtual_trigger = virtual_trigger;
+            }
+            return true;
+        }
+
+        if !mentions.is_empty() {
+            self.show_suggestions(SuggestionKind::Files, start, query.clone(), mentions, false);
+            self.suggestion.virtual_trigger = virtual_trigger;
+        }
+
+        // 目录遍历是同步阻塞 IO/CPU：必须走 blocking 线程池，否则会占住
+        // runtime worker（多核下尚可，小机器上几个并发扫描就能饿死 UI 事件）
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.file_scan_cancel = Some(Arc::clone(&cancel));
+        tokio::task::spawn_blocking(move || {
+            let items: Vec<SuggestionItem> =
+                path_suggest::candidates(&query, &cwd, SCAN_TOP_N, &cancel)
+                    .into_iter()
+                    .map(|candidate| SuggestionItem {
+                        name: candidate.name,
+                        description: candidate.display,
+                        insert: candidate.insert,
+                    })
+                    .collect();
+            if cancel.load(AtomicOrdering::Relaxed) {
+                return; // 已被更新的扫描取代：不投递过期结果
+            }
+
+            _ = run_in_event_loop(move |ui| {
+                ui.apply_file_scan_result(FileScanResult {
+                    kind: SuggestionKind::Files,
+                    start,
+                    query,
+                    items,
+                })
+            });
+        });
+
+        true
     }
 
     /// 作废进行中的 @ 扫描（不阻塞：walk 在下一个条目处退出并丢弃结果）
@@ -394,19 +390,28 @@ impl App {
 
         let col = self.editor.cursor_col.min(line.chars().count());
         let prefix: String = line.chars().take(col).collect();
-        let (prefix, virtual_trigger) = match self.file_completion_view(&line, col) {
-            Some((view, _)) => (view, true),
-            None => (prefix, false),
+        let (prefix, virtual_start) = match self.file_completion_view(&line, col) {
+            Some((view, start)) => (view, Some(start)),
+            None => (prefix, None),
         };
+        let virtual_trigger = virtual_start.is_some();
 
         // 当前光标前必须还存在触发符 @，且其位置与派发扫描时一致；
         // 否则是过期结果（例如用户已清空该行、或把 @ 删掉了）：
         // 旧逻辑用 unwrap_or_default() 把「无 @」也判为 query 相同，
         // 于是会在空行上激活候选，随后 Tab/Enter 应用时索引越界 panic。
-        let Some(at) = prefix.rfind('@') else {
-            return;
+        let at_char = match virtual_start {
+            Some(start) => start,
+            None => {
+                let Some(at) = prefix.rfind('@') else {
+                    return;
+                };
+                if at > 0 && !is_at_token_start(&prefix, at) {
+                    return;
+                }
+                prefix[..at].chars().count()
+            }
         };
-        let at_char = prefix[..at].chars().count();
         let rest: String = prefix.chars().skip(at_char + 1).collect();
         let current = if rest.contains(is_autocomplete_separator) {
             String::new()
@@ -1231,5 +1236,30 @@ mod tests {
         st.refresh_suggestions();
         assert!(st.file_scan_cancel.is_none(), "取消后不再持有中止开关");
         assert!(second.load(AtomicOrdering::Relaxed), "关闭候选应作废扫描");
+    }
+
+    #[test]
+    fn at_path_starting_with_at_continues_directory_completion() {
+        let mut st = App::new();
+        st.editor.insert_text("@types/");
+        st.removed_file_trigger = Some(RemovedFileTrigger {
+            line: 0,
+            col: 0,
+            before: String::new(),
+            inserted: "@types/".to_string(),
+        });
+        st.apply_file_scan_result(FileScanResult {
+            kind: SuggestionKind::Files,
+            start: 0,
+            query: "@types/".to_string(),
+            items: vec![SuggestionItem {
+                name: "global.d.ts".to_string(),
+                description: "@types/global.d.ts".to_string(),
+                insert: "@types/global.d.ts".to_string(),
+            }],
+        });
+        assert!(st.suggestion.active, "字面 @ 路径内的扫描结果应被接受");
+        st.apply_suggestion();
+        assert_eq!(st.editor.text(), "@types/global.d.ts ");
     }
 }

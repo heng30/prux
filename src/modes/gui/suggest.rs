@@ -148,6 +148,8 @@ pub struct Suggest {
     pub items: Vec<Item>,
     /// 当前选中项下标
     pub selected: usize,
+    /// 该面板来自移除 `@` 后的文件 token（虚拟触发，替换按 token 起点算）
+    pub virtual_trigger: bool,
 }
 
 /// 光标前最后一个 token 的起点。
