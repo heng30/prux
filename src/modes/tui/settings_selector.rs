@@ -438,6 +438,20 @@ impl SettingsSelector {
             current_value: if mermaid { "true" } else { "false" }.to_string(),
             kind: SettingKind::Cycle(vec!["true".to_string(), "false".to_string()]),
         });
+        items.push(SettingItem {
+            id: "show-link-urls",
+            label: "Show link URLs".to_string(),
+            description:
+                "Print link targets after link text, also when the terminal makes links clickable"
+                    .to_string(),
+            current_value: if settings_manager::read_settings_markdown_show_link_urls() {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+            kind: SettingKind::Cycle(vec!["true".to_string(), "false".to_string()]),
+        });
         // 缓存未命中/保温提示：每条提示都关涉真实花费，故各给一个开关（只读全局 settings）
         for (id, label, description, notices_kind) in [
             (
@@ -718,6 +732,7 @@ mod tests {
                 "Hide thinking",
                 "Syntax highlight",
                 "Mermaid",
+                "Show link URLs",
                 "Cache miss notices",
                 "Cache warming notices",
                 "Quiet startup",

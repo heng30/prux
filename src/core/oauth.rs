@@ -342,8 +342,8 @@ pub fn poll_callback(
     }
 }
 
-/// 渲染回调结果页（深色卡片）。`title` 为浏览器标题，`heading` 为卡片标题，
-/// `message` 为正文，`details` 为可选等宽字体补充信息（已 HTML 转义）。
+/// 渲染回调结果页（随系统浅色/深色外观切换的卡片）。`title` 为浏览器标题，
+/// `heading` 为卡片标题，`message` 为正文，`details` 为可选等宽字体补充信息（已 HTML 转义）。
 fn oauth_html(title: &str, heading: &str, message: &str, details: Option<&str>) -> String {
     let esc = |s: &str| {
         s.replace('&', "&amp;")
@@ -363,6 +363,11 @@ fn oauth_html(title: &str, heading: &str, message: &str, details: Option<&str>) 
   .card {{ max-width: 420px; padding: 24px; border: 1px solid #27272a; border-radius: 12px; }}
   h1 {{ font-size: 18px; }} p {{ color: #a1a1aa; line-height: 1.5; }}
   .details {{ font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }}
+  @media (prefers-color-scheme: light) {{
+    body {{ background:#fafafa; color:#18181b; }}
+    .card {{ border-color: #e4e4e7; }}
+    p, .details {{ color: #52525b; }}
+  }}
 </style></head>
 <body><div class="card"><h1>{}</h1><p>{}</p>{}</div></body></html>"#,
         esc(title),
@@ -758,6 +763,14 @@ pub async fn refresh_oauth(provider_id: &str, cred: &OAuthCredential) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oauth_page_follows_system_light_and_dark_appearance() {
+        let html = success_html();
+        assert!(html.contains("prefers-color-scheme: light"));
+        assert!(html.contains("background:#09090b"));
+        assert!(html.contains("background:#fafafa"));
+    }
 
     #[test]
     fn pkce_generates_verifier_and_challenge() {

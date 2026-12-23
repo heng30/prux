@@ -12,7 +12,7 @@ use super::model_config::{self, ProviderConfig};
 use crate::{
     cli::args::VALID_THINKING_LEVELS,
     core::{
-        auth, model_refresh,
+        auth, diagnostics, model_refresh,
         provider::{AllowedFallbackModel, ModelConfig, ModelType},
         settings_manager::{self, Settings},
         virtual_models::{self, VirtualModelDefinition},
@@ -145,7 +145,45 @@ pub fn provider_models(provider: &str) -> Vec<Value> {
     // 否则会以 chat 身份混进 `/model` 选择器、选中后报 `unsupported api type`
     // （缺 `type` 字段仍按 chat 处理，见 [`ModelType::from_catalog`]）。
     merged.retain(|m| ModelType::from_catalog(m.get("type")).is_some());
+
+    // 内置 api 只能挂在对应的模型类型上；类型错配的条目整条丢弃并登记诊断，
+    // 避免坏模型进选择器、请求时才报协议错误。
+    merged.retain(|m| {
+        let kind = ModelType::from_catalog(m.get("type")).unwrap_or_default();
+        let api = m.get("api").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(api_kind) = builtin_api_model_type(api) else {
+            return true;
+        };
+        if api_kind == kind {
+            return true;
+        }
+        let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        diagnostics::report(
+            format!("model-api-type|{provider}|{}|{id}", kind.as_str()),
+            format!(
+                "model {id} (provider: {provider}, type: {}) uses {api}, which is a {} api; ignored",
+                kind.as_str(),
+                api_kind.as_str()
+            ),
+        );
+        false
+    });
     merged
+}
+
+/// 内置协议实现所属的模型类型；不在表内的 api 视为扩展自定义，不做限制。
+fn builtin_api_model_type(api: &str) -> Option<ModelType> {
+    match api {
+        "openai-completions"
+        | "openai-responses"
+        | "azure-openai-responses"
+        | "anthropic-messages"
+        | "google-generative-ai"
+        | "google-interactions" => Some(ModelType::Chat),
+        "openrouter-chat-images" | "openrouter-images" => Some(ModelType::Image),
+        "typesafe-system-one" | "openai-decisions" => Some(ModelType::Classifier),
+        _ => None,
+    }
 }
 
 /// deep-merge 两个 compat 对象（第二个参数胜；嵌套对象字段级合并）
@@ -199,8 +237,8 @@ fn merge_compat(base: Option<&Value>, override_: Option<&Value>) -> Option<Value
 
 /// 应用 models.json 用户配置到合并视图
 /// - `baseUrl` 作用于全部类型条目，`compat` 作用于 chat 与 classifier（image 条目只有 baseUrl 变）；
-/// - `models` 是 chat 条目：同 id 的 **chat** 条目被替换，否则追加（不会顶掉同 id 的 image / classifier 条目）；
-/// - `modelOverrides` 同样只作用于 chat 条目。
+/// - `models` 按 `(type, id)` upsert：已有同类型条目被替换，否则追加（不会顶掉同 id 的其他类型条目）；
+/// - `modelOverrides` / `imageModelOverrides` / `classifierModelOverrides` 只作用于对应类型的条目。
 fn apply_models_json(merged: &mut Vec<Value>, cfg: &ProviderConfig) {
     // 1) provider 级 baseUrl 覆盖（全部类型）+ compat 合并（chat 与 classifier；image 只是 baseUrl 变）
     for m in merged.iter_mut() {
@@ -292,13 +330,19 @@ fn apply_models_json(merged: &mut Vec<Value>, cfg: &ProviderConfig) {
         }
     }
 
-    // 3) modelOverrides 最后应用（仅 chat 条目）
-    for (model_id, ov) in &cfg.model_overrides {
-        if let Some(idx) = merged.iter().position(|m| {
-            ModelType::from_catalog(m.get("type")) == Some(ModelType::Chat)
-                && m.get("id").and_then(|v| v.as_str()) == Some(model_id)
-        }) {
-            apply_model_override(&mut merged[idx], ov);
+    // 3) 各类型的 overrides 最后应用（仅同类型条目）
+    for (kind, overrides) in [
+        (ModelType::Chat, &cfg.model_overrides),
+        (ModelType::Image, &cfg.image_model_overrides),
+        (ModelType::Classifier, &cfg.classifier_model_overrides),
+    ] {
+        for (model_id, ov) in overrides {
+            if let Some(idx) = merged.iter().position(|m| {
+                ModelType::from_catalog(m.get("type")).unwrap_or_default() == kind
+                    && m.get("id").and_then(|v| v.as_str()) == Some(model_id)
+            }) {
+                apply_model_override(&mut merged[idx], ov);
+            }
         }
     }
 }
@@ -346,7 +390,14 @@ fn apply_model_override(model: &mut Value, ov: &Value) {
         return;
     };
 
-    for key in ["name", "reasoning", "input", "contextWindow", "maxTokens"] {
+    for key in [
+        "name",
+        "reasoning",
+        "input",
+        "contextWindow",
+        "maxTokens",
+        "output",
+    ] {
         if let Some(v) = ov.get(key) {
             obj.insert(key.to_string(), v.clone());
         }
@@ -1431,6 +1482,7 @@ fn default_model_id(provider: &str) -> Option<&'static str> {
         "fireworks" => "accounts/fireworks/models/kimi-k3",
         "github-copilot" => "gpt-6.1-sol",
         "google" => "gemini-4-argon",
+        "google-ai-ultra" => "gemini-helium",
         "groq" => "openai/gpt-oss-120b",
         "huggingface" => "moonshotai/Kimi-K2.7-Code",
         "kimi-coding" => "kimi-for-coding",
@@ -1803,8 +1855,6 @@ mod tests {
         assert!(ids.contains(&"muse-spark-1.3"));
         assert!(ids.contains(&"muse-spark-1.2"));
         assert!(ids.contains(&"muse-spark-1.1"));
-        assert!(ids.contains(&"muse-spark-1.3-contributor"));
-        assert!(ids.contains(&"muse-spark-1.2-contributor"));
 
         // openai-responses + meta 端点 + 1M 上下文 + thinkingLevelMap
         let e = find_model("meta", "muse-spark-1.3").unwrap();
@@ -2452,6 +2502,75 @@ mod tests {
     }
 
     #[test]
+    fn image_and_classifier_overrides_apply_by_type_and_same_id_coexist() {
+        let _ad = crate::test_support::AgentDirGuard::temp();
+        test_dir();
+        let _ = std::fs::remove_file(agent_dir().join("models-store.json"));
+        write_models_json(json!({
+            "providers": {
+                "typesafe": {
+                    "imageModelOverrides": {
+                        "jev-latest": { "name": "Jev Image", "output": ["text"] }
+                    },
+                    "classifierModelOverrides": {
+                        "jev-latest": { "contextWindow": 64000 }
+                    }
+                }
+            }
+        }));
+        let classifier =
+            find_model_of_type("typesafe", "jev-latest", ModelType::Classifier).unwrap();
+        assert_eq!(classifier.context_window, 64000);
+        assert_eq!(classifier.name, "Jev", "其他类型的覆盖不应串到 classifier");
+        // image override 不影响 classifier；同 id 的 image 条目来自用户 models.json
+        write_models_json(json!({
+            "providers": {
+                "typesafe": {
+                    "models": [{ "type": "image", "id": "jev-latest", "name": "Img", "api": "openrouter-images", "output": ["image"] }],
+                    "imageModelOverrides": {
+                        "jev-latest": { "name": "Jev Image", "output": ["text"] }
+                    },
+                    "classifierModelOverrides": {
+                        "jev-latest": { "contextWindow": 64000 }
+                    }
+                }
+            }
+        }));
+        let image = find_model_of_type("typesafe", "jev-latest", ModelType::Image).unwrap();
+        assert_eq!(image.name, "Jev Image");
+        assert_eq!(image.output, vec!["text".to_string()]);
+        let classifier =
+            find_model_of_type("typesafe", "jev-latest", ModelType::Classifier).unwrap();
+        assert_eq!(classifier.context_window, 64000);
+        let _ = std::fs::remove_file(agent_dir().join("models.json"));
+    }
+
+    #[test]
+    fn mismatched_builtin_api_for_type_is_dropped_with_diagnostic() {
+        let _ad = crate::test_support::AgentDirGuard::temp();
+        test_dir();
+        let _ = std::fs::remove_file(agent_dir().join("models-store.json"));
+        write_models_json(json!({
+            "providers": {
+                "bad-api-provider": {
+                    "models": [
+                        { "id": "bad-chat", "api": "typesafe-system-one" },
+                        { "id": "bad-image", "type": "image", "api": "openai-responses" },
+                        { "id": "ok-custom", "api": "my-custom-chat" }
+                    ]
+                }
+            }
+        }));
+        let models = provider_models("bad-api-provider");
+        let ids: Vec<&str> = models
+            .iter()
+            .filter_map(|m| m.get("id").and_then(|v| v.as_str()))
+            .collect();
+        assert_eq!(ids, vec!["ok-custom"]);
+        let _ = std::fs::remove_file(agent_dir().join("models.json"));
+    }
+
+    #[test]
     fn default_model_follows_pi_table() {
         let _ad = crate::test_support::AgentDirGuard::temp();
         test_dir();
@@ -2467,6 +2586,10 @@ mod tests {
         assert_eq!(
             default_model_for("google").unwrap(),
             ("google".to_string(), "gemini-4-argon".to_string())
+        );
+        assert_eq!(
+            default_model_for("google-ai-ultra").unwrap(),
+            ("google-ai-ultra".to_string(), "gemini-helium".to_string())
         );
         // pi 0.99.0：fireworks / together 默认改指 Kimi K3；opencode-go 到 1.5.2 起指 kimi-k3.1-pro
         assert_eq!(

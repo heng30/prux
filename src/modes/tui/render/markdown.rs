@@ -21,7 +21,7 @@ use crate::{
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::{
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
 };
 use std::{
@@ -30,6 +30,7 @@ use std::{
     fmt::Write as _,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
+    sync::{Mutex, OnceLock},
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -125,6 +126,46 @@ struct BlockKey {
     events: u64,
 }
 
+/// [`link_sep_span`] 的 URL 注册表：哈希 → 目标 URL。
+fn link_url_registry() -> &'static Mutex<HashMap<u32, String>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<u32, String>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 是否是 [`link_sep_span`] 插入的零宽结束标记。
+fn is_link_sep(span: &Span<'_>) -> bool {
+    span.content.is_empty() && span.style.add_modifier.contains(Modifier::HIDDEN)
+}
+
+/// 从链接结束标记里还原目标 URL。
+fn link_sep_url(span: &Span<'_>) -> Option<String> {
+    let Color::Rgb(r0, r1, r2) = span.style.fg? else {
+        return None;
+    };
+    let hash = u32::from_le_bytes([r0, r1, r2, 0]);
+    link_url_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&hash)
+        .cloned()
+}
+
+/// 零宽链接结束标记：内容为空不占宽度，URL 哈希编在前景色里，
+/// 由 `collect_link_spans` 还原目标并分辨相邻链接。
+/// 只编前景色：消息块的背景 patch 会覆盖 bg 颜色。
+fn link_sep_span(url: &str) -> Span<'static> {
+    let mut hasher = DefaultHasher::new();
+    url.hash(&mut hasher);
+    let hash = (hasher.finish() & 0xFF_FFFF) as u32;
+    link_url_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(hash, url.to_string());
+    let bytes = hash.to_le_bytes();
+    let fg = Color::Rgb(bytes[0], bytes[1], bytes[2]);
+    Span::styled("", Style::default().fg(fg).add_modifier(Modifier::HIDDEN))
+}
+
 /// 主题指纹：名称、颜色变量表与三个渲染开关，任一变化即视为不同主题。
 ///
 /// `vars` 是 `HashMap`，逐对取哈希再异或，结果与迭代顺序无关。
@@ -141,6 +182,7 @@ fn theme_stamp(theme: &Theme) -> u64 {
     theme.syntax_highlight.hash(&mut hasher);
     theme.mermaid.hash(&mut hasher);
     theme.latex.hash(&mut hasher);
+    theme.show_link_urls.hash(&mut hasher);
     vars.hash(&mut hasher);
     hasher.finish()
 }
@@ -400,6 +442,8 @@ pub fn collect_link_spans(lines: &[Line<'static>], theme: &Theme) -> Vec<LinkSpa
         text: String,
         /// ` (url)` 提示的文本（可能折行成多段）；为空表示还没见到提示。
         url_part: String,
+        /// 链接结束标记里带出的目标 URL（无提示文本时也能拿到正确目标）。
+        url_override: Option<String>,
         /// true 表示正在收集 ` (url)` 提示、尚未遇到右括号。
         in_url: bool,
     }
@@ -409,7 +453,9 @@ pub fn collect_link_spans(lines: &[Line<'static>], theme: &Theme) -> Vec<LinkSpa
         let Some(pending) = pending else {
             return;
         };
-        let url = link_target(&pending.url_part, &pending.text);
+        let url = pending
+            .url_override
+            .unwrap_or_else(|| link_target(&pending.url_part, &pending.text));
         let mut merged: Vec<(usize, usize, usize)> = Vec::new();
         for (line, start, end) in pending.segments {
             match merged.last_mut() {
@@ -450,6 +496,16 @@ pub fn collect_link_spans(lines: &[Line<'static>], theme: &Theme) -> Vec<LinkSpa
             let contiguous =
                 last_end.is_some_and(|(lr, lc)| (row == lr && start >= lc) || row == lr + 1);
 
+            if is_link_sep(span) {
+                let url = link_sep_url(span);
+                if let Some(pending) = current.as_mut() {
+                    pending.url_override = url;
+                }
+                flush(current.take(), &mut out);
+                last_end = None;
+                continue;
+            }
+
             if is_link(span.style) {
                 // 已经拿到 ` (url)` 提示后再出现链接文本 → 这是另一个链接。
                 let starts_new =
@@ -467,6 +523,7 @@ pub fn collect_link_spans(lines: &[Line<'static>], theme: &Theme) -> Vec<LinkSpa
                             segments: vec![(row, start, col)],
                             text: text.to_string(),
                             url_part: String::new(),
+                            url_override: None,
                             in_url: false,
                         });
                     }
@@ -527,6 +584,11 @@ fn resolve_link_href(href: &str) -> Option<String> {
     if href.is_empty() {
         return None;
     }
+    let href = if !href.contains(':') && href.contains('@') && !href.contains(char::is_whitespace) {
+        format!("mailto:{href}")
+    } else {
+        href.to_string()
+    };
     let lower = href.to_ascii_lowercase();
     if lower.starts_with("http://")
         || lower.starts_with("https://")
@@ -545,7 +607,7 @@ fn resolve_link_href(href: &str) -> Option<String> {
             return None;
         }
     }
-    let path_part = strip_line_suffix(href);
+    let path_part = strip_line_suffix(&href);
     let cwd = paths::cwd().to_string_lossy().to_string();
     let path = paths::resolve_path(path_part, &cwd);
     if path.is_file() {
@@ -1012,7 +1074,8 @@ impl MdRenderer<'_> {
         out
     }
 
-    /// 渲染链接：文本≠href 时附 ` (url)`（mdLinkUrl）。
+    /// 渲染链接：目标不可打开时退化为纯文本并附 ` (href)`；可打开时按
+    /// `theme.show_link_urls` 决定是否追加 ` (url)`（mdLinkUrl）。
     ///
     /// 刻意**不**发 OSC8 超链接：ratatui 的 `Buffer::set_stringn` 会丢弃含控制字符的 grapheme
     /// （`!symbol.contains(char::is_control)`），ESC 被吃掉后 `]8;id=none;…` 会当成可见文本
@@ -1028,17 +1091,19 @@ impl MdRenderer<'_> {
             ];
         };
         let href_cmp = href.strip_prefix("mailto:").unwrap_or(href);
+        let show_target = self.theme.show_link_urls && text != href && text != href_cmp;
 
-        if text != href && text != href_cmp {
+        if show_target {
             vec![
                 Span::styled(text, self.style(MD_LINK).add_modifier(Modifier::UNDERLINED)),
                 Span::styled(format!(" ({resolved})"), self.style(MD_LINK_URL)),
+                link_sep_span(&resolved),
             ]
         } else {
-            vec![Span::styled(
-                text,
-                self.style(MD_LINK).add_modifier(Modifier::UNDERLINED),
-            )]
+            vec![
+                Span::styled(text, self.style(MD_LINK).add_modifier(Modifier::UNDERLINED)),
+                link_sep_span(&resolved),
+            ]
         }
     }
 
@@ -1568,6 +1633,7 @@ struct Tok {
 fn tokenize_spans(spans: Spans) -> Vec<Tok> {
     let mut toks: Vec<Tok> = Vec::new();
     for sp in spans {
+        let sep = is_link_sep(&sp);
         let mut pending = String::new();
         for c in sp.content.chars() {
             if c == ' ' || c == '\t' {
@@ -1619,6 +1685,13 @@ fn tokenize_spans(spans: Spans) -> Vec<Tok> {
             toks.push(Tok {
                 style: sp.style,
                 text: pending,
+                space: false,
+            });
+        }
+        if sep {
+            toks.push(Tok {
+                style: sp.style,
+                text: String::new(),
                 space: false,
             });
         }
@@ -1813,11 +1886,38 @@ mod tests {
         Theme::default()
     }
 
+    /// 开启链接目标显示的测试主题（`markdown.showLinkUrls=true`）。
+    fn show_urls_theme() -> Theme {
+        Theme {
+            show_link_urls: true,
+            ..Theme::default()
+        }
+    }
+
+    /// showLinkUrls 关闭时链接只显示可见文本，命中区仍指向真实目标；打开后追加目标。
+    #[test]
+    fn link_targets_are_hidden_by_default_and_shown_with_setting() {
+        let md = "[example](https://example.com/x)";
+        let hidden = theme();
+        let lines = render_markdown(md, 60, &hidden);
+        let text = text_of(&lines).join("");
+        assert_eq!(text, "example");
+        let links = collect_link_spans(&lines, &hidden);
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert_eq!(links[0].url, "https://example.com/x");
+        assert_eq!((links[0].start_col, links[0].end_col), (0, 7));
+
+        let shown = show_urls_theme();
+        let lines = render_markdown(md, 60, &shown);
+        let text = text_of(&lines).join("");
+        assert_eq!(text, "example (https://example.com/x)");
+    }
+
     /// 链接发不出 OSC8：ratatui 的 buffer 会吃掉 ESC，只剩 `]8;id=none;…` 字面量。
     /// 因此回归口径是「文本与 URL 都可见 + 输出里没有任何控制字符」。
     #[test]
     fn markdown_links_render_as_visible_text_without_escape_sequences() {
-        let lines = render_markdown("[example](https://example.com/x)", 60, &theme());
+        let lines = render_markdown("[example](https://example.com/x)", 60, &show_urls_theme());
         let all = text_of(&lines).join("\n");
         assert!(all.contains("example"), "链接文本应可见: {all:?}");
         assert!(
@@ -1832,7 +1932,7 @@ mod tests {
     /// 链接区域定位：[可见文本](url) 的文本与 ` (url)` 都算命中区，目标取 href。
     #[test]
     fn link_spans_cover_visible_text_and_target() {
-        let th = theme();
+        let th = show_urls_theme();
         let lines = render_markdown("[example](https://example.com/x)", 60, &th);
         let links = collect_link_spans(&lines, &th);
 
@@ -1852,7 +1952,7 @@ mod tests {
     /// 折行后同一链接在每行各有一段，目标 URL 相同。
     #[test]
     fn wrapped_link_yields_one_span_per_line_with_same_url() {
-        let th = theme();
+        let th = show_urls_theme();
         let url = "https://example.com/very/long/path";
         let lines = render_markdown(&format!("[example]({url})"), 20, &th);
         let links = collect_link_spans(&lines, &th);

@@ -253,6 +253,7 @@ impl App {
             "show-images" => self.apply_change_show_images(new_value),
             "quiet-startup" => self.apply_change_quiet_startup(new_value),
             "latex" => self.apply_change_latex(new_value),
+            "show-link-urls" => self.apply_change_show_link_urls(new_value),
             "mermaid" => self.apply_change_mermaid(new_value),
             "syntax-highlight" => self.apply_change_syntax_highlight(new_value),
             "autocomplete-max-visible" => self.apply_change_autocomplete_max_visible(new_value),
@@ -453,6 +454,17 @@ impl App {
         // 消息缓存可能含已渲染的公式：清空后下一帧按新开关重建
         self.invalidate_render();
         self.persist("latex", settings_manager::write_settings_latex(enabled));
+    }
+
+    /// 设置项切换：markdown.showLinkUrls 写盘、立即生效并清消息渲染缓存
+    fn apply_change_show_link_urls(&mut self, new_value: &str) {
+        let enabled = new_value == "true";
+        self.theme.show_link_urls = enabled;
+        self.invalidate_render();
+        self.persist(
+            "markdown.showLinkUrls",
+            settings_manager::write_settings_markdown_show_link_urls(enabled),
+        );
     }
 
     /// 设置项切换：autocompleteMaxVisible 写盘并更新内存上限

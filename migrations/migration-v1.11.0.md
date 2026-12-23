@@ -721,7 +721,14 @@ changelog（中英两节、一个功能一条）后再验证 `cargo check`。
 - 1.12 🔧→✅ `codemode` 直调 script-only 工具错误文案；描述补 Node/browser API 说明。
 - 1.13 🔧→✅ 思考级别描述去掉 token 估算文案。
 - 1.17 🔧→✅ Markdown 文件链接按会话 cwd 解析为 `file://`、去行号后缀，不可打开链接
-  退化为纯文本 + 目标。`markdown.showLinkUrls` 设置属于 2.3 新功能，本轮不实现。
+  退化为纯文本 + 目标。
+- 2.1 🔧→✅ `models.json` 新增 `imageModelOverrides` / `classifierModelOverrides`（含按类型
+  headers）；`provider_models` 过滤内置 api 与模型类型错配的条目并登记诊断。
+- 2.2 🔧→✅ 新模型数据已同步；`google-ai-ultra` 默认模型设为 `gemini-helium`。
+- 2.3 🔧→✅ 新增 `markdown.showLinkUrls` 设置（`/settings`、`settings.json`、TUI/GUI
+  渲染）：默认不显示可点击链接目标，开启后在链接文本后追加目标；不可打开链接仍附目标。
+- 2.4 🔧→✅ OAuth 回调落地页增加 `prefers-color-scheme: light` 配色；回调端口占用回退
+  已存在（Anthropic 先试固定端口再取随机端口，OpenAI ChatGPT 的 1455 按设计报错）。
 
 **明确不适用/已满足，跳过（不再列为待修）**：
 

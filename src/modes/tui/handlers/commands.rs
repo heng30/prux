@@ -465,6 +465,7 @@ impl App {
         theme.syntax_highlight = settings_manager::read_settings_syntax_highlight();
         theme.mermaid = settings_manager::read_settings_mermaid();
         theme.latex = settings_manager::read_settings_latex();
+        theme.show_link_urls = settings_manager::read_settings_markdown_show_link_urls();
         self.theme = theme;
     }
 

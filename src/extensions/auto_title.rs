@@ -773,17 +773,17 @@ mod tests {
         );
 
         // `--flag=value` 形式同样吃
-        command_title(&mut st, "auto-title set --provider=openai --model=gpt-5");
+        command_title(&mut st, "auto-title set --provider=openai --model=gpt-5.2");
         assert_eq!(
             config_model(),
-            Some(("openai".to_string(), "gpt-5".to_string()))
+            Some(("openai".to_string(), "gpt-5.2".to_string()))
         );
 
         // 裸 set 只提醒用法，不抹掉已配好的模型
         command_title(&mut st, "auto-title set");
         assert_eq!(
             config_model(),
-            Some(("openai".to_string(), "gpt-5".to_string())),
+            Some(("openai".to_string(), "gpt-5.2".to_string())),
             "裸 set 不得清配置"
         );
         assert!(
@@ -870,10 +870,10 @@ mod tests {
             "没配置时用当前会话模型"
         );
 
-        store_model(Some(("openai", "gpt-5"))).unwrap();
+        store_model(Some(("openai", "gpt-5.2"))).unwrap();
         assert_eq!(
             naming_model(),
-            Some(("openai".to_string(), "gpt-5".to_string())),
+            Some(("openai".to_string(), "gpt-5.2".to_string())),
             "配了命名模型就用它"
         );
     }

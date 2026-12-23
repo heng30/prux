@@ -203,6 +203,8 @@ pub enum SettingKey {
     Mermaid,
     /// LaTeX 公式→Unicode 公式（切换后立即重解析已渲染的正文）
     LaTeX,
+    /// 在可点击链接文本后打印目标 URL（切换后立即重解析已渲染的正文）
+    ShowLinkUrls,
     /// 补全面板可见行数：循环 3 / 5 / 7 / 10 / 15 / 20
     AutocompleteMaxVisible,
     /// 提示历史落盘条数：循环档位（0 = 不落盘）

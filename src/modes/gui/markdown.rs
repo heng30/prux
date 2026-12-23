@@ -101,6 +101,7 @@ fn is_html_comment(html: &str) -> bool {
 pub fn parse(text: &str) -> Vec<Block> {
     // LaTeX 开关：关闭时公式保留源码文本（同 TUI 的 `latex` 设置）
     let render_latex = settings_manager::read_settings_latex();
+    let show_link_urls = settings_manager::read_settings_markdown_show_link_urls();
     let mut options = Options::empty();
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TABLES);
@@ -113,6 +114,8 @@ pub fn parse(text: &str) -> Vec<Block> {
     let mut quote_depth = 0usize;
     // 当前所在的链接目标：`Tag::Link` 内产生的片段都记上它，离开时清空
     let mut link_url: Option<String> = None;
+    // 当前链接的起始片段下标与目标，用于 showLinkUrls 在链接后追加目标
+    let mut link_start: Option<(usize, String)> = None;
     let mut list_stack: Vec<Option<u64>> = Vec::new();
     let mut code: Option<(Option<String>, String)> = None;
     let mut table: Option<Table> = None;
@@ -247,10 +250,24 @@ pub fn parse(text: &str) -> Vec<Block> {
             Event::Start(Tag::Link { dest_url, .. }) => {
                 style.link = true;
                 link_url = Some(dest_url.to_string());
+                link_start = Some((spans.len(), dest_url.to_string()));
             }
             Event::End(TagEnd::Link) => {
                 style.link = false;
                 link_url = None;
+                if let Some((start, href)) = link_start.take()
+                    && show_link_urls
+                {
+                    let text: String = spans[start..].iter().map(|s| s.text.as_str()).collect();
+                    let href_cmp = href.strip_prefix("mailto:").unwrap_or(&href);
+                    if text != href && text != href_cmp {
+                        spans.push(Span {
+                            text: format!(" ({href})"),
+                            style: SpanStyle::default(),
+                            url: None,
+                        });
+                    }
+                }
             }
             Event::InlineMath(src) => {
                 let text = match render_latex
@@ -318,6 +335,26 @@ fn line_kind(kind: LineKind, quote_depth: usize) -> LineKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// markdown.showLinkUrls 开启后，命名链接后追加目标；裸链接不重复。
+    #[test]
+    fn show_link_urls_appends_target() {
+        let _ad = crate::test_support::AgentDirGuard::temp();
+        let blocks = parse("[Pi](https://pi.dev/) <https://example.com>");
+        let Block::Line(line) = &blocks[0] else {
+            panic!("应为行");
+        };
+        let text: String = line.spans.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(text, "Pi https://example.com");
+
+        crate::core::settings_manager::write_settings_markdown_show_link_urls(true).unwrap();
+        let blocks = parse("[Pi](https://pi.dev/) <https://example.com>");
+        let Block::Line(line) = &blocks[0] else {
+            panic!("应为行");
+        };
+        let text: String = line.spans.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(text, "Pi (https://pi.dev/) https://example.com");
+    }
 
     /// 标题、强调与行内代码各自成行/成片段。
     #[test]

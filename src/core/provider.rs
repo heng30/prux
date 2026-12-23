@@ -924,7 +924,9 @@ pub(crate) fn provider_extra_headers(model: &ModelConfig) -> HeaderMap {
     }
 
     // 使用model.json配置覆盖
-    for (k, v) in model_config::configured_request_headers(&model.provider, &model.model_id) {
+    for (k, v) in
+        model_config::configured_request_headers(&model.provider, &model.model_id, model.model_type)
+    {
         if let (Ok(k), Ok(v)) = (
             HeaderName::from_bytes(k.as_bytes()),
             HeaderValue::from_str(&v),

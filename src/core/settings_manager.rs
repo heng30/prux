@@ -86,6 +86,7 @@ pub const KNOWN_SETTINGS_KEYS: &[&str] = &[
     "historyMaxEntries",
     "images",
     "latex",
+    "markdown",
     "mermaid",
     "quietStartup",
     "retry",
@@ -1651,6 +1652,30 @@ pub fn write_settings_latex(enabled: bool) -> Result<()> {
     write_settings_value("latex", json!(enabled))
 }
 
+/// settings.json: `markdown.showLinkUrls`（/settings Show link URLs；缺失默认 false）。
+/// 开启后在可点击链接的文本后追加目标 URL；打不开目标的链接无论开关都会附上目标。
+pub fn read_settings_markdown_show_link_urls() -> bool {
+    settings_value()
+        .pointer("/markdown/showLinkUrls")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+/// 写回 settings.json 的 `markdown.showLinkUrls`（`markdown` 不是对象时整块重建成对象）。
+pub fn write_settings_markdown_show_link_urls(enabled: bool) -> Result<()> {
+    modify_global_settings(|obj| {
+        let markdown = obj
+            .entry("markdown".to_string())
+            .or_insert_with(|| Value::Object(Default::default()));
+        if !markdown.is_object() {
+            *markdown = Value::Object(Default::default());
+        }
+        if let Some(map) = markdown.as_object_mut() {
+            map.insert("showLinkUrls".to_string(), json!(enabled));
+        }
+    })
+}
+
 /// settings.json: autocompleteMaxVisible（/settings Autocomplete max items；缺失默认 5）。
 /// TUI 候选列表渲染读取
 pub fn read_settings_autocomplete_max_visible() -> usize {
@@ -2564,6 +2589,10 @@ mod tests {
             assert!(read_settings_syntax_highlight(), "syntaxHighlight 默认启用");
             assert!(read_settings_mermaid(), "mermaid 默认启用");
             assert!(read_settings_latex(), "latex 默认启用");
+            assert!(
+                !read_settings_markdown_show_link_urls(),
+                "showLinkUrls 默认关闭"
+            );
 
             // 写回后读回
             write_settings_auto_compact(false).unwrap();
@@ -2575,6 +2604,7 @@ mod tests {
             write_settings_syntax_highlight(false).unwrap();
             write_settings_mermaid(false).unwrap();
             write_settings_latex(false).unwrap();
+            write_settings_markdown_show_link_urls(true).unwrap();
             write_settings_default_project_trust("always").unwrap();
             write_settings_default_thinking_level("high").unwrap();
             assert!(!read_settings_auto_compact());
@@ -2601,6 +2631,7 @@ mod tests {
             assert!(!read_settings_syntax_highlight());
             assert!(!read_settings_mermaid());
             assert!(!read_settings_latex());
+            assert!(read_settings_markdown_show_link_urls());
             assert_eq!(
                 read_settings().default_project_trust.as_deref(),
                 Some("always")

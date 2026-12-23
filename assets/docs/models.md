@@ -122,7 +122,11 @@ OpenRouter / TypeSafe / Vercel AI Gateway / OpenCode Zen 共用，只是 `baseUr
 | `authHeader` | `true` 时自动加 `Authorization: Bearer <apiKey>` |
 | `compat` | provider 兼容性覆盖，合并进该 provider 的 **chat 与 classifier 条目**（已存在的 image 条目只有 `baseUrl` 变；`models` 数组里新声明的条目无差别合并）（如 Ollama 不认 `developer` 角色时设 `supportsDeveloperRole: false`） |
 | `models` | 模型定义数组 |
-| `modelOverrides` | 按模型 id 覆盖内置/已合并模型的字段（`name`、`reasoning`、`input`、`cost`、`contextWindow`、`maxTokens`、`samplingParams`、`headers`、`compat` 等） |
+| `modelOverrides` | 按 chat 模型 id 覆盖内置/已合并模型的字段（`name`、`reasoning`、`input`、`cost`、`contextWindow`、`maxTokens`、`samplingParams`、`headers`、`compat` 等） |
+| `imageModelOverrides` | 按 image 模型 id 覆盖对应图片模型的字段（`name`、`input`、`inputLimits`、`cost`、`output`、`headers` 等）；与 `modelOverrides` 按类型隔离，同 id 的 chat/image/classifier 互不影响 |
+| `classifierModelOverrides` | 按 classifier 模型 id 覆盖对应分类器模型的字段（`name`、`input`、`inputLimits`、`cost`、`contextWindow`、`compat`、`headers` 等） |
+
+内置 `api` 只能挂在对应的模型类型上（如 `openai-responses` 只用于 chat、`openrouter-images` 只用于 image、`typesafe-system-one` / `openai-decisions` 只用于 classifier）；类型错配的条目不会进入模型列表，并在启动时给出警告。扩展注册的自定义 `api` 不做类型限制。
 
 ## Model 字段
 

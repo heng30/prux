@@ -295,7 +295,10 @@ mod tests {
 
         assert_eq!(request_model_name(&azure_model("gpt-5.4")), "my-deployment");
         // 未命中的目录 id 原样下发
-        assert_eq!(request_model_name(&azure_model("gpt-5-mini")), "gpt-5-mini");
+        assert_eq!(
+            request_model_name(&azure_model("gpt-5.4-mini")),
+            "gpt-5.4-mini"
+        );
         // 非 azure 模型不受部署名映射影响
         let mut other = azure_model("gpt-5.4");
         other.provider = "openai".into();

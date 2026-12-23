@@ -963,6 +963,7 @@ fn init_app(
 
         st.theme.latex = settings_manager::read_settings_latex();
         st.theme.mermaid = settings_manager::read_settings_mermaid();
+        st.theme.show_link_urls = settings_manager::read_settings_markdown_show_link_urls();
         st.theme.syntax_highlight = settings_manager::read_settings_syntax_highlight();
 
         // 恢复历史会话启动（-c/--resume/--session/--fork/--session-id 均会载入历史消息）：

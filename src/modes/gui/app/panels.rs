@@ -1294,6 +1294,12 @@ pub(super) fn settings_entries(theme_dark: bool) -> Vec<Entry> {
             Action::ToggleSetting(SettingKey::LaTeX),
         ),
         row(
+            "Show link URLs",
+            on_off(settings_manager::read_settings_markdown_show_link_urls()).into(),
+            "Print link targets after link text",
+            Action::ToggleSetting(SettingKey::ShowLinkUrls),
+        ),
+        row(
             "Autocomplete max items",
             settings_manager::read_settings_autocomplete_max_visible().to_string(),
             "Space to cycle (3-20)",

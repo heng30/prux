@@ -13,7 +13,7 @@
 //! - 字面量
 
 use crate::{
-    core::{diagnostics, settings_manager::agent_dir},
+    core::{diagnostics, provider::ModelType, settings_manager::agent_dir},
     utils::process::HideConsole,
 };
 use serde_json::Value;
@@ -51,8 +51,12 @@ pub struct ProviderConfig {
     pub compat: Option<Value>,
     /// 自定义模型条目（原始对象）
     pub models: Vec<Value>,
-    /// modelOverrides：model id → 覆盖字段
+    /// modelOverrides：chat 模型 id → 覆盖字段
     pub model_overrides: Vec<(String, Value)>,
+    /// imageModelOverrides：image 模型 id → 覆盖字段
+    pub image_model_overrides: Vec<(String, Value)>,
+    /// classifierModelOverrides：classifier 模型 id → 覆盖字段
+    pub classifier_model_overrides: Vec<(String, Value)>,
 }
 
 impl ProviderConfig {
@@ -122,6 +126,13 @@ fn headers_from(v: Option<&Value>) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// 把 JSON 对象形式的覆盖表解析成 `(model id, 覆盖字段)` 列表。
+fn override_map(v: Option<&Value>) -> Vec<(String, Value)> {
+    v.and_then(|v| v.as_object())
+        .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default()
+}
+
 /// 把单个 provider 的 JSON 对象解析成 [`ProviderConfig`]（缺失字段取缺省）。
 fn parse_provider(p: &Value) -> ProviderConfig {
     ProviderConfig {
@@ -139,11 +150,9 @@ fn parse_provider(p: &Value) -> ProviderConfig {
             .and_then(|m| m.as_array())
             .cloned()
             .unwrap_or_default(),
-        model_overrides: p
-            .get("modelOverrides")
-            .and_then(|v| v.as_object())
-            .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-            .unwrap_or_default(),
+        model_overrides: override_map(p.get("modelOverrides")),
+        image_model_overrides: override_map(p.get("imageModelOverrides")),
+        classifier_model_overrides: override_map(p.get("classifierModelOverrides")),
     }
 }
 
@@ -378,21 +387,29 @@ pub fn resolve_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
 }
 
 /// models.json 中某模型的请求头（provider 级在前，model 级在后；值解析后）。
-/// model 级来源：modelOverrides 的 headers → models 条目自身的 headers（后者覆盖）。
+/// model 级来源：同类型 models 条目自身的 headers → 对应类型覆盖表的 headers（后者覆盖）。
 /// 解析失败的条目跳过
-pub fn configured_request_headers(provider: &str, model_id: &str) -> Vec<(String, String)> {
+pub fn configured_request_headers(
+    provider: &str,
+    model_id: &str,
+    model_type: ModelType,
+) -> Vec<(String, String)> {
     let Some(cfg) = provider_config(provider) else {
         return Vec::new();
     };
     let mut headers: Vec<(String, String)> = cfg.headers;
-    if let Some(m) = cfg
-        .models
-        .iter()
-        .find(|m| m.get("id").and_then(|x| x.as_str()) == Some(model_id))
-    {
+    if let Some(m) = cfg.models.iter().find(|m| {
+        m.get("id").and_then(|x| x.as_str()) == Some(model_id)
+            && ModelType::from_catalog(m.get("type")) == Some(model_type)
+    }) {
         headers.extend(headers_from(m.get("headers")));
     }
-    if let Some((_, ov)) = cfg.model_overrides.iter().find(|(id, _)| id == model_id) {
+    let overrides = match model_type {
+        ModelType::Chat => &cfg.model_overrides,
+        ModelType::Image => &cfg.image_model_overrides,
+        ModelType::Classifier => &cfg.classifier_model_overrides,
+    };
+    if let Some((_, ov)) = overrides.iter().find(|(id, _)| id == model_id) {
         headers.extend(headers_from(ov.get("headers")));
     }
     resolve_headers(&headers)
@@ -561,6 +578,12 @@ mod tests {
                             "name": "Llama 本地",
                             "headers": { "x-model": "llama" }
                         }
+                    },
+                    "imageModelOverrides": {
+                        "img-1": { "name": "Img", "headers": { "x-kind": "image" } }
+                    },
+                    "classifierModelOverrides": {
+                        "cls-1": { "name": "Cls", "headers": { "x-kind": "classifier" } }
                     }
                 }
             }
@@ -581,26 +604,44 @@ mod tests {
         );
         assert_eq!(ollama.models.len(), 2);
         assert_eq!(ollama.model_overrides.len(), 1);
+        assert_eq!(ollama.image_model_overrides.len(), 1);
+        assert_eq!(ollama.classifier_model_overrides.len(), 1);
         assert!(ollama.has_configured_key());
 
         // 值解析后的请求头：provider 级 + model 级覆盖
         unsafe {
             std::env::set_var("PRUX_TEST_HEADER", "hdr-value");
         }
-        let h = configured_request_headers("my-ollama", "llama3.1:8b");
+        let h = configured_request_headers("my-ollama", "llama3.1:8b", ModelType::Chat);
         let map: std::collections::HashMap<String, String> = h.into_iter().collect();
         assert_eq!(map.get("x-custom").map(|s| s.as_str()), Some("hdr-value"));
         assert_eq!(map.get("x-model").map(|s| s.as_str()), Some("llama"));
         // 模型级 headers 只对声明它的模型生效
-        let h2 = configured_request_headers("my-ollama", "qwen2.5-coder:7b");
+        let h2 = configured_request_headers("my-ollama", "qwen2.5-coder:7b", ModelType::Chat);
         let map2: std::collections::HashMap<String, String> = h2.into_iter().collect();
         assert_eq!(map2.get("x-custom").map(|s| s.as_str()), Some("hdr-value"));
         assert!(!map2.contains_key("x-model"));
         unsafe {
             std::env::remove_var("PRUX_TEST_HEADER");
         }
+        // 按模型类型选取对应覆盖表的 headers
+        let img: std::collections::HashMap<_, _> =
+            configured_request_headers("my-ollama", "img-1", ModelType::Image)
+                .into_iter()
+                .collect();
+        assert_eq!(img.get("x-kind").map(|s| s.as_str()), Some("image"));
+        let cls: std::collections::HashMap<_, _> =
+            configured_request_headers("my-ollama", "cls-1", ModelType::Classifier)
+                .into_iter()
+                .collect();
+        assert_eq!(cls.get("x-kind").map(|s| s.as_str()), Some("classifier"));
+        let chat_for_same_id: std::collections::HashMap<_, _> =
+            configured_request_headers("my-ollama", "img-1", ModelType::Chat)
+                .into_iter()
+                .collect();
+        assert!(!chat_for_same_id.contains_key("x-kind"));
         // 未知 provider 无头
-        assert!(configured_request_headers("nope", "x").is_empty());
+        assert!(configured_request_headers("nope", "x", ModelType::Chat).is_empty());
         let _ = std::fs::remove_file(agent_dir().join("models.json"));
     }
 }

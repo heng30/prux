@@ -1144,6 +1144,12 @@ impl GuiApp {
                 self.transcript.invalidate_rendering();
                 settings_manager::write_settings_latex(!settings_manager::read_settings_latex())
             }
+            SettingKey::ShowLinkUrls => {
+                self.transcript.invalidate_rendering();
+                settings_manager::write_settings_markdown_show_link_urls(
+                    !settings_manager::read_settings_markdown_show_link_urls(),
+                )
+            }
             SettingKey::AutocompleteMaxVisible => {
                 const TIERS: [usize; 6] = [3, 5, 7, 10, 15, 20];
                 let current = settings_manager::read_settings_autocomplete_max_visible();

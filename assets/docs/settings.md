@@ -8,7 +8,7 @@ prux 的配置是单个 JSON 文件。
 
 交互式修改常用项用 `/settings`。切换模型（`/model`、`Ctrl+P`）会自动写回 `defaultProvider`/`defaultModel`，切换思考级别（`/thinking`、`Shift+Tab`）会自动写回 `defaultThinkingLevel`，切换主题（`/theme`）会写回 `theme`，`/extension` 面板会写回 `disabledExtensions`/`enabledExtensions`/`extensionMode`——重启后这些选择都会恢复，无需手动编辑。
 
-手动编辑 `settings.json` 后：`/reload` 会重读键位、扩展、技能、提示模板、主题、上下文文件，以及 `hideThinkingBlock`、`autocompleteMaxVisible`、`fullscreenWheelScrollLines`、`historyMaxEntries` 四项设置；其余设置在启动或每回合读取，修改需重启 prux。带 BOM 的 JSON 可正常解析；文件损坏时启动会打印警告（不会静默忽略），且不会静默回写覆盖：读取会回退到最近一次成功读取的配置，并尽力从损坏原文恢复完整的顶层键值对（破坏点之后残缺的条目除外）；交互模式下首次写盘会弹确认窗，选择 `Overwrite` 则以「已恢复的配置 + 本次改动」重写（不会只剩本次改动的键），选择 `Cancel` 则保留原文件、不写入；非交互模式则直接拒绝覆写并报错。修复或删除损坏文件后写入即恢复（删除视为重置），未知/新增键在写入时原样保留。
+手动编辑 `settings.json` 后：`/reload` 会重读键位、扩展、技能、提示模板、主题、上下文文件，以及 `hideThinkingBlock`、`autocompleteMaxVisible`、`fullscreenWheelScrollLines`、`historyMaxEntries`、`markdown.showLinkUrls` 五项设置；其余设置在启动或每回合读取，修改需重启 prux。带 BOM 的 JSON 可正常解析；文件损坏时启动会打印警告（不会静默忽略），且不会静默回写覆盖：读取会回退到最近一次成功读取的配置，并尽力从损坏原文恢复完整的顶层键值对（破坏点之后残缺的条目除外）；交互模式下首次写盘会弹确认窗，选择 `Overwrite` 则以「已恢复的配置 + 本次改动」重写（不会只剩本次改动的键），选择 `Cancel` 则保留原文件、不写入；非交互模式则直接拒绝覆写并报错。修复或删除损坏文件后写入即恢复（删除视为重置），未知/新增键在写入时原样保留。
 
 键名打错的文件**不会报错**：prux 只读取它认识的键，写错的键静默无效。`/debug settings-key` 会列出无法识别的顶层键（带 `文件:行号`，并在有相近键名时给出建议）；启动阶段只能发现 JSON 语法错误。项目级 `.prux/settings.json` 只认 `defaultTools`、`disabledExtensions`、`enabledExtensions` 三个键，其它键写在项目文件里同样无效，也会被点名。
 
@@ -43,6 +43,7 @@ prux 只有全局一个配置入口，项目级 `.prux/settings.json` 用于覆�
 | `syntaxHighlight` | boolean | `true` | 代码块语法高亮（syntect）开关（`/settings` → Syntax highlight）。桌面 GUI 恒为开启，该键只对终端界面生效 |
 | `mermaid` | boolean | `true` | Mermaid 代码块渲染为 Unicode 流程图；关闭时按普通代码块展示（`/settings` → Mermaid） |
 | `latex` | boolean | `true` | `$...$` / `$$...$$` 公式渲染为 Unicode；关闭时保留原始文本（`/settings` → LaTeX） |
+| `markdown.showLinkUrls` | boolean | `false` | 在可点击链接的文本后追加目标 URL（`/settings` → Show link URLs）。打不开目标的链接无论开关都会以纯文本附上目标 |
 | `autocompleteMaxVisible` | number | `5` | 补全下拉最多可见项（3-20；`/settings` → Autocomplete max items）。条目描述过长时自动折行（单条至多 2 行，续行与描述列对齐，仍超出以 `…` 收尾），折行后总行数可超过该值 |
 | `historyMaxEntries` | number | `500` | 当前项目 prompt 历史在磁盘上保留的条数（`0` = 不落盘；`/settings` → History max entries，档位 0/100/250/500/1000）。调小后**立即截断**内存历史 |
 | `fullscreenWheelScrollLines` | number \| `"auto"` | `"auto"` | 鼠标滚轮每格移动的行数（1-100）；`"auto"` 按滚动速度加速（单格一行，快速连续滚动最多十行）（`/settings` → Wheel scroll lines） |

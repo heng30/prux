@@ -135,6 +135,9 @@ pub struct Theme {
     /// 关闭时保留原始文本。
     pub latex: bool,
 
+    /// `markdown.showLinkUrls`：在可点击链接文本后追加目标 URL。
+    pub show_link_urls: bool,
+
     /// 主题面向的明暗外观：主题文件显式声明，或从主题颜色推导；
     /// `system` 主题取终端外观。未知时为 `None`（视作深色）。
     pub appearance: Option<Appearance>,
@@ -294,6 +297,7 @@ impl Theme {
             syntax_highlight: true,
             mermaid: true,
             latex: true,
+            show_link_urls: false,
             appearance,
             dim_keys: HashSet::new(),
         }
@@ -329,6 +333,7 @@ impl Theme {
             syntax_highlight: true,
             mermaid: true,
             latex: true,
+            show_link_urls: false,
             appearance: Some(generated.appearance),
             dim_keys,
         }

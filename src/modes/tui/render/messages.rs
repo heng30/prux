@@ -4950,6 +4950,7 @@ mod tests {
             syntax_highlight: true,
             mermaid: true,
             latex: true,
+            show_link_urls: false,
             appearance: None,
             dim_keys: std::collections::HashSet::new(),
         };

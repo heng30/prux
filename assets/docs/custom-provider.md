@@ -77,7 +77,7 @@ prux 的模型条目按 provider 合并自三层（低 → 高）：
 
 - **移除**：删除该 provider 条目即可，下次读取即失效，没有独立的 unregister 概念
 - **命名冲突**：新名字不能与内置 provider 同名（同名即覆盖语义）
-- **覆盖内置同名模型**：同 id 条目整体替换；只改个别字段用 `modelOverrides`（见 [models.md](models.md)）
+- **覆盖内置同名模型**：同 id 条目整体替换；只改个别字段用 `modelOverrides`（图片 / 分类器模型分别用 `imageModelOverrides` / `classifierModelOverrides`，见 [models.md](models.md)）
 
 ## 认证与可用性
 
