@@ -7,7 +7,7 @@ use crate::{
             BashOutcome, BashOutputCollector, BashStructuredOutput, STRUCTURED_OUTPUT_MAX_BYTES,
             append_status,
         },
-        index::{ToolError, ToolResult},
+        index::{ToolCaller, ToolError, ToolResult},
     },
     utils::{
         paths,
@@ -84,6 +84,7 @@ pub async fn execute_powershell(
     timeout: Option<f64>,
     cwd: &str,
     on_chunk: Option<OnChunkCallback>,
+    caller: ToolCaller,
 ) -> BashOutcome {
     let fail = |text: String| BashOutcome {
         text,
@@ -263,16 +264,19 @@ pub async fn execute_powershell(
     }
 
     let wall_time_seconds = (started_at.elapsed().as_secs_f64() * 10.0).round() / 10.0;
-    let structured = exit_code.map(|code| {
-        let (full, over_limit) = collector.read_full_output(STRUCTURED_OUTPUT_MAX_BYTES);
-        json!(BashStructuredOutput {
-            output: full.clone(),
-            truncated: over_limit,
-            full_output_path: if over_limit { Some(full) } else { None },
-            exit_code: code,
-            wall_time_seconds,
-        })
-    });
+    let structured = match (caller, exit_code) {
+        (ToolCaller::Tools, Some(code)) => {
+            let (full, over_limit) = collector.read_full_output(STRUCTURED_OUTPUT_MAX_BYTES);
+            Some(json!(BashStructuredOutput {
+                output: full.clone(),
+                truncated: over_limit,
+                full_output_path: if over_limit { Some(full) } else { None },
+                exit_code: code,
+                wall_time_seconds,
+            }))
+        }
+        _ => None,
+    };
 
     BashOutcome {
         text: output_text,
@@ -293,7 +297,7 @@ pub async fn execute_powershell_result(
     cwd: &str,
     on_chunk: Option<OnChunkCallback>,
 ) -> Result<ToolResult, ToolError> {
-    let out = execute_powershell(command, timeout, cwd, on_chunk).await;
+    let out = execute_powershell(command, timeout, cwd, on_chunk, ToolCaller::Tools).await;
     if out.cancelled || out.timed_out {
         return Err(ToolError(out.text));
     }

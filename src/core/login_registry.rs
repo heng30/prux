@@ -10,6 +10,9 @@
 //! - radius 为网关 provider（动态模型目录），暂不实现
 //! - azure 的 base_url 按环境变量/资源名在请求前解析，此处留空（见 `provider::azure`）
 
+/// 优先展示的 provider id：列表里按此顺序排在其余 provider 之前，其余按展示名排序
+pub const PREFERRED_PROVIDER_IDS: &[&str] = &["openrouter"];
+
 /// 支持登录的 provider 信息
 #[derive(Debug, Clone, Copy)]
 pub struct LoginProviderInfo {
@@ -309,22 +312,41 @@ pub fn is_subscription(id: &str) -> bool {
         .any(|p| p.id == id && p.is_subscription)
 }
 
-/// 进入 “Sign in with an API key” 列表的 provider id
+/// provider 列表排序：优选 provider 按 [`PREFERRED_PROVIDER_IDS`] 顺序排最前，其余按展示名（忽略大小写）排序。
+pub fn compare_providers(a: &str, b: &str) -> std::cmp::Ordering {
+    let rank = |id: &str| {
+        PREFERRED_PROVIDER_IDS
+            .iter()
+            .position(|p| *p == id)
+            .unwrap_or(usize::MAX)
+    };
+    rank(a).cmp(&rank(b)).then_with(|| {
+        provider_name(a)
+            .to_lowercase()
+            .cmp(&provider_name(b).to_lowercase())
+    })
+}
+
+/// 进入 “Sign in with an API key” 列表的 provider id（按 [`compare_providers`] 排序）
 pub fn api_key_provider_ids() -> Vec<&'static str> {
-    LOGIN_PROVIDERS
+    let mut ids: Vec<&'static str> = LOGIN_PROVIDERS
         .iter()
         .filter(|p| p.supports_api_key)
         .map(|p| p.id)
-        .collect()
+        .collect();
+    ids.sort_by(|a, b| compare_providers(a, b));
+    ids
 }
 
-/// 支持 OAuth 登录（订阅型）的 provider id 列表
+/// 支持 OAuth 登录（订阅型）的 provider id 列表（按 [`compare_providers`] 排序）
 pub fn oauth_provider_ids() -> Vec<&'static str> {
-    LOGIN_PROVIDERS
+    let mut ids: Vec<&'static str> = LOGIN_PROVIDERS
         .iter()
         .filter(|p| p.is_subscription)
         .map(|p| p.id)
-        .collect()
+        .collect();
+    ids.sort_by(|a, b| compare_providers(a, b));
+    ids
 }
 
 #[cfg(test)]
@@ -397,6 +419,21 @@ mod tests {
             .collect();
         assert_eq!(no_api_key, vec!["google-ai-ultra"]);
         assert_eq!(api_key_provider_ids().len(), LOGIN_PROVIDERS.len() - 1);
+    }
+
+    #[test]
+    fn preferred_providers_sort_first_and_rest_by_name() {
+        assert_eq!(api_key_provider_ids()[0], "openrouter");
+        assert_eq!(oauth_provider_ids()[0], "openrouter");
+        let rest: Vec<&str> = oauth_provider_ids().into_iter().skip(1).collect();
+        let mut sorted = rest.clone();
+        sorted.sort_by(|a, b| {
+            provider_name(a)
+                .to_lowercase()
+                .cmp(&provider_name(b).to_lowercase())
+        });
+        assert_eq!(rest, sorted);
+        assert_eq!(provider_name("openrouter"), "OpenRouter");
     }
 
     #[test]

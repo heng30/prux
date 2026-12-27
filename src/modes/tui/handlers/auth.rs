@@ -153,7 +153,7 @@ impl App {
         }
 
         let mut stored = stored;
-        stored.sort();
+        stored.sort_by(|a, b| login_registry::compare_providers(a, b));
 
         // 已存凭据的类型（auth.json 的 type）：决定 `[API key]` / `[account]` / `[subscription]` 标签
         let kinds: Vec<String> = stored
@@ -1004,6 +1004,21 @@ mod tests {
         );
     }
 
+    /// 把当前 provider 面板的选中项移动到指定 provider（列表按 preferred 排序，首项不一定是 anthropic）
+    fn select_provider(st: &mut App, value: &str) {
+        let idx = st
+            .panel
+            .top()
+            .unwrap()
+            .items
+            .iter()
+            .position(|i| i.value == value)
+            .unwrap_or_else(|| panic!("provider {value} 不在面板里"));
+        for _ in 0..idx {
+            press(st, KeyCode::Down);
+        }
+    }
+
     #[test]
     fn login_account_path_lists_subscription_provider() {
         let _g = test_agent_dir();
@@ -1035,7 +1050,10 @@ mod tests {
         assert!(items.contains(&"openai".to_string()));
         assert!(items.contains(&"openrouter".to_string()));
         assert!(items.contains(&"xai".to_string()));
+        // 优选 provider 排在最前（openrouter 优先，其余按展示名）
+        assert_eq!(items[0], "openrouter");
         // 选中 anthropic → 先选登录方式（浏览器 / 复制授权码）
+        select_provider(&mut st, "anthropic");
         press(&mut st, KeyCode::Enter);
         assert_eq!(st.panel.top().unwrap().kind, PanelKind::LoginMethod);
         assert!(
@@ -1060,6 +1078,7 @@ mod tests {
         let mut st = App::new();
         st.open_login_auth_panel();
         press(&mut st, KeyCode::Enter); // account → provider 列表
+        select_provider(&mut st, "anthropic");
         press(&mut st, KeyCode::Enter); // anthropic → 登录方式
         assert_eq!(st.panel.top().unwrap().kind, PanelKind::LoginMethod);
         press(&mut st, KeyCode::Down);

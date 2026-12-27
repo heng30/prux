@@ -29,7 +29,7 @@ use crate::{
         session_manager::{self, Session, SessionCreateOptions},
         settings_manager, skills,
         skills::Skill,
-        tools::{self, BashSessionEnv},
+        tools::{self, BashSessionEnv, ToolCaller},
     },
 };
 use serde_json::{Value, json};
@@ -1134,8 +1134,16 @@ fn spawn_bash(agent: &Agent, command: &Value, id: Option<Value>) {
     *user_bash().lock().unwrap_or_else(|e| e.into_inner()) = Some(process_id.clone());
 
     let handle = tokio::spawn(async move {
-        let outcome =
-            tools::execute_bash_with_env(&line, None, &cwd, Some(&process_id), None, &env).await;
+        let outcome = tools::execute_bash_with_env(
+            &line,
+            None,
+            &cwd,
+            Some(&process_id),
+            None,
+            &env,
+            ToolCaller::Tools,
+        )
+        .await;
         let mut slot = user_bash().lock().unwrap_or_else(|e| e.into_inner());
         if slot.as_deref() == Some(process_id.as_str()) {
             *slot = None;

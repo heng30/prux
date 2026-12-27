@@ -3,7 +3,7 @@
 use crate::{
     core::{
         sandbox, settings_manager,
-        tools::index::{ToolError, ToolResult},
+        tools::index::{ToolCaller, ToolError, ToolResult},
     },
     utils::{
         output_files,
@@ -90,7 +90,8 @@ pub struct BashOutcome {
     pub full_output_path: Option<String>,
     /// 完整输出文件创建失败的原因（如 `/tmp` 满、配额、无权限）；未尝试或成功为 None。
     pub full_output_error: Option<String>,
-    /// 面向程序化调用方（codemode 脚本）的结构化结果；未拿到退出码（启动失败/超时/取消）时为 None。
+    /// 面向程序化调用方（codemode 脚本）的结构化结果；模型直调、或未拿到退出码
+    /// （启动失败/超时/取消）时为 None。
     pub structured: Option<Value>,
 }
 
@@ -341,6 +342,7 @@ pub async fn execute_bash_with(
     cwd: &str,
     id: Option<&str>,
     on_chunk: Option<OnChunkCallback>,
+    caller: ToolCaller,
 ) -> BashOutcome {
     execute_bash_with_env(
         command,
@@ -349,6 +351,7 @@ pub async fn execute_bash_with(
         id,
         on_chunk,
         &BashSessionEnv::default(),
+        caller,
     )
     .await
 }
@@ -361,6 +364,7 @@ pub async fn execute_bash_with_env(
     id: Option<&str>,
     on_chunk: Option<OnChunkCallback>,
     env: &BashSessionEnv,
+    caller: ToolCaller,
 ) -> BashOutcome {
     let cwd_path = PathBuf::from(cwd);
     if !cwd_path.exists() {
@@ -593,20 +597,23 @@ pub async fn execute_bash_with_env(
         output_text = "(no output)".to_string();
     }
 
-    let structured = exit_code.map(|code| {
-        let (full, over_limit) = collector.read_full_output(STRUCTURED_OUTPUT_MAX_BYTES);
-        json!(BashStructuredOutput {
-            output: full,
-            truncated: over_limit,
-            full_output_path: if over_limit {
-                full_output_path.clone()
-            } else {
-                None
-            },
-            exit_code: code,
-            wall_time_seconds,
-        })
-    });
+    let structured = match (caller, exit_code) {
+        (ToolCaller::Tools, Some(code)) => {
+            let (full, over_limit) = collector.read_full_output(STRUCTURED_OUTPUT_MAX_BYTES);
+            Some(json!(BashStructuredOutput {
+                output: full,
+                truncated: over_limit,
+                full_output_path: if over_limit {
+                    full_output_path.clone()
+                } else {
+                    None
+                },
+                exit_code: code,
+                wall_time_seconds,
+            }))
+        }
+        _ => None,
+    };
 
     BashOutcome {
         text: output_text,
@@ -630,7 +637,7 @@ pub async fn execute_bash(
     cwd: &str,
 ) -> Result<ToolResult, ToolError> {
     validate_timeout(timeout)?;
-    let out = execute_bash_with(command, timeout, cwd, None, None).await;
+    let out = execute_bash_with(command, timeout, cwd, None, None, ToolCaller::Tools).await;
     if out.cancelled || out.timed_out || out.exit_code.filter(|c| *c != 0).is_some() {
         return Err(ToolError(out.text));
     }
@@ -1018,7 +1025,15 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let cb: Box<dyn FnMut(&str) + Send> = Box::new(|_d: &str| {});
         let on_chunk = Some(Arc::new(Mutex::new(cb)));
-        let out = execute_bash_with("echo hi", None, ".", Some("test-id"), on_chunk).await;
+        let out = execute_bash_with(
+            "echo hi",
+            None,
+            ".",
+            Some("test-id"),
+            on_chunk,
+            ToolCaller::Tools,
+        )
+        .await;
         eprintln!(
             "OUTCOME text={:?} exit={:?} cancelled={}",
             out.text, out.exit_code, out.cancelled
@@ -1035,7 +1050,15 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let handle = tokio::spawn(async {
-            execute_bash_with("sleep 30", None, ".", Some("abort-test"), None).await
+            execute_bash_with(
+                "sleep 30",
+                None,
+                ".",
+                Some("abort-test"),
+                None,
+                ToolCaller::Tools,
+            )
+            .await
         });
         tokio::time::sleep(Duration::from_millis(300)).await;
         let n = abort_all_bash();
@@ -1121,6 +1144,17 @@ mod tests {
 
 #[tokio::test]
 #[allow(clippy::await_holding_lock)] // 串行锁必须跨 await 持有（测试间互斥，无同 runtime 竞争者）
+async fn bash_model_caller_skips_structured_output() {
+    let _g = crate::test_support::AUTH_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let out = execute_bash_with("echo hi", None, ".", None, None, ToolCaller::Model).await;
+    assert_eq!(out.exit_code, Some(0));
+    assert!(out.structured.is_none(), "模型直调不应计算结构化输出");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // 串行锁必须跨 await 持有（测试间互斥，无同 runtime 竞争者）
 async fn bash_outcome_carries_structured_output() {
     let _g = crate::test_support::AUTH_TEST_LOCK
         .lock()
@@ -1132,6 +1166,7 @@ async fn bash_outcome_carries_structured_output() {
         tmp.path().to_str().unwrap(),
         None,
         None,
+        ToolCaller::Tools,
     )
     .await;
     assert_eq!(out.exit_code, Some(3));
@@ -1164,6 +1199,7 @@ async fn bash_timeout_reports_shell_exit_when_pipes_stay_open() {
         tmp.path().to_str().unwrap(),
         None,
         None,
+        ToolCaller::Tools,
     )
     .await;
     assert!(out.timed_out, "应判为超时: {}", out.text);
@@ -1196,6 +1232,7 @@ async fn bash_outcome_has_no_structured_output_without_exit_code() {
         tmp.path().to_str().unwrap(),
         None,
         None,
+        ToolCaller::Tools,
     )
     .await;
     assert!(out.timed_out);
@@ -1224,6 +1261,7 @@ async fn bash_injects_session_env() {
         None,
         None,
         &env,
+        ToolCaller::Tools,
     )
     .await;
     assert_eq!(out.exit_code, Some(0), "{}", out.text);
@@ -1268,6 +1306,7 @@ async fn bash_hides_session_env_when_not_exposed() {
         None,
         None,
         &env,
+        ToolCaller::Tools,
     )
     .await;
     assert_eq!(out.exit_code, Some(0), "{}", out.text);
@@ -1298,6 +1337,7 @@ async fn bash_prepends_shell_command_prefix() {
         None,
         None,
         &BashSessionEnv::default(),
+        ToolCaller::Tools,
     )
     .await;
     assert!(out.text.contains("MARK=prefixed"), "{}", out.text);

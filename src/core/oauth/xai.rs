@@ -87,7 +87,8 @@ impl DeviceCodeHandler for XaiHandler {
             Ok(DeviceInfo {
                 device_code,
                 user_code,
-                verification_uri: verification_uri_complete.unwrap_or(verification_uri),
+                verification_uri,
+                verification_uri_complete,
                 interval_seconds: json
                     .get("interval")
                     .and_then(|v| v.as_u64())
@@ -364,6 +365,7 @@ mod mock_tests {
         flow.device_code = info.device_code;
         flow.user_code = info.user_code;
         flow.verification_uri = info.verification_uri;
+        flow.verification_uri_complete = info.verification_uri_complete;
         flow.step = DeviceStep::Polling;
         let poller = DeviceCodePoller::new(
             info.interval_seconds,

@@ -291,6 +291,15 @@ pub struct ToolResultAttachment {
     pub converted_from: Option<String>,
 }
 
+/// 工具调用方：模型直调不会读取结构化输出，脚本/嵌套调用（程序化调用方）会读取。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolCaller {
+    /// 模型直接发起的工具调用
+    Model,
+    /// codemode 脚本或其它嵌套工具调用（程序化调用方）
+    Tools,
+}
+
 /// 工具执行结果：文本、附加元数据/用量、终止语义与图片附件。
 #[derive(Debug, Default)]
 pub struct ToolResult {

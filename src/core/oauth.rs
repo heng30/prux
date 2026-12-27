@@ -637,6 +637,19 @@ impl OAuthLogin {
         }
     }
 
+    /// device-code 打开浏览器用的链接：服务器提供带 user_code 的完整地址时优先用它，
+    /// 否则退回基础 `verification_uri`；未初始化时返回 None。
+    pub fn device_code_link(&self) -> Option<String> {
+        match &self.kind {
+            LoginKind::DeviceCode { flow, .. } if !flow.user_code.is_empty() => Some(
+                flow.verification_uri_complete
+                    .clone()
+                    .unwrap_or_else(|| flow.verification_uri.clone()),
+            ),
+            _ => None,
+        }
+    }
+
     /// 流程是否已结束（成功/失败/取消）
     pub fn finished(&self) -> bool {
         match &self.kind {

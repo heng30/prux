@@ -67,7 +67,9 @@ impl DeviceCodeHandler for KimiHandler {
             })?;
             let verification_uri = get("verification_uri").unwrap_or_default();
             let verification_uri_complete = get("verification_uri_complete").unwrap_or_default();
-            if !trust_http_url(&verification_uri) && !trust_http_url(&verification_uri_complete) {
+            let base_trusted = trust_http_url(&verification_uri);
+            let complete_trusted = trust_http_url(&verification_uri_complete);
+            if !base_trusted && !complete_trusted {
                 return Err(Error::msg(
                     "Untrusted verification_uri in Kimi Code device response",
                 ));
@@ -76,12 +78,12 @@ impl DeviceCodeHandler for KimiHandler {
             Ok(DeviceInfo {
                 device_code,
                 user_code,
-                // 优先带用户码的完整 URI
-                verification_uri: if trust_http_url(&verification_uri_complete) {
-                    verification_uri_complete
-                } else {
+                verification_uri: if base_trusted {
                     verification_uri
+                } else {
+                    verification_uri_complete.clone()
                 },
+                verification_uri_complete: complete_trusted.then_some(verification_uri_complete),
                 interval_seconds: Some(
                     num("interval")
                         .unwrap_or(DEFAULT_POLL_INTERVAL_SECONDS)
@@ -348,6 +350,7 @@ mod mock_tests {
         flow.device_code = info.device_code.clone();
         flow.user_code = info.user_code.clone();
         flow.verification_uri = info.verification_uri.clone();
+        flow.verification_uri_complete = info.verification_uri_complete.clone();
         let poller = DeviceCodePoller::new(
             info.interval_seconds,
             info.expires_in_seconds,

@@ -8,7 +8,8 @@
 >
 > **prux 基线**：当前代码行为对应 pi 1.11.0。工作区已把 `Cargo.toml`、`migrations/sync.md`
 > 与 `assets/models/**` 升/同步到 1.12.0；`assets/changelog/v1.12.0.md` 已补上本轮修复条目。
-> **本轮修复**：1.1 / 1.2 / 1.3 / 1.4 已落码（见各条末尾的「已修」说明）。
+> **本轮修复**：1.1 / 1.2 / 1.3 / 1.4 已落码（见各条末尾的「已修」说明）；
+> 2.1 / 2.2 / 2.3 已实现（见各条末尾的「已实现」说明）。
 >
 > **收录规则**：只收录 ① prux 已实现功能的 bug 修复/行为变更 ② 1.11.0→1.12.0 首次出现的能力。
 > prux 没有且在 1.11.0 之前就存在的 pi 能力（Radius、chord、pi-env 守护进程、Durable 运行时、
@@ -161,7 +162,7 @@ Rust crate 传递依赖，用途不同）。✅ 无此问题，无动作。
 
 ## 二、新增能力（1.11.0 → 1.12.0 首次出现）
 
-#### 2.1 ⚠️ `providers/preferred`：provider 列表的优先排序与 `isPreferredProvider`
+#### 2.1 ✅ `providers/preferred`：provider 列表的优先排序与 `isPreferredProvider`
 
 pi 1.12.0（ai Added）：新增 `@earendil-works/pi-ai/providers/preferred`，导出
 `PREFERRED_PROVIDER_IDS = ["radius", "openrouter"]`、`isPreferredProvider()`、
@@ -177,7 +178,11 @@ prux 现状：`src/core/login_registry.rs:34` 的 `LOGIN_PROVIDERS` 是静态注
 对 `api_key_provider_ids()` / `oauth_provider_ids()` 的展示顺序排序（`/model` 面板如也列
 provider 可复用同一比较器）；Radius 保持不做。
 
-#### 2.2 ⚠️ device-code 登录事件新增 `verificationUriComplete`
+**已实现**：`login_registry.rs` 新增 `PREFERRED_PROVIDER_IDS` 与 `compare_providers()`（优选按序在前，
+其余按展示名忽略大小写排序），`api_key_provider_ids()` / `oauth_provider_ids()` 与 TUI `/logout`
+列表均按其排序；Radius 仍未加入。
+
+#### 2.2 ✅ device-code 登录事件新增 `verificationUriComplete`
 
 pi 1.12.0（ai Added）：`AuthEvent` 的 `device_code` 事件新增可选 `verificationUriComplete`：
 把码拼进地址的完整链接，供链接或二维码使用；目前由 Radius 的设备授权响应设置。
@@ -188,7 +193,11 @@ prux 的 device-code 信息结构与展示只有 `verification_uri` / `user_code
 Radius 不在 prux。⚠️ 无 Radius 时仅剩「copilot 若返回 complete URL 是否使用」的实际影响
 （GitHub 设备流通常不返回）；可低优先级处理，不建议为它引入新 UI 字段。
 
-#### 2.3 🆕 `ToolExecutionApi.caller`：模型调用可跳过只为程序准备的 `structuredOutput` 开销
+**已实现**：`DeviceInfo` / `DeviceFlow` 新增独立可选字段 `verification_uri_complete`，
+xAI / Kimi / Copilot 解析并保留；CLI、TUI、GUI 开浏览器（含 TUI 确认/点击）优先打开完整链接，
+界面展示仍用 `verification_uri` + `user_code`，未新增 UI 字段。
+
+#### 2.3 ✅ `ToolExecutionApi.caller`：模型调用可跳过只为程序准备的 `structuredOutput` 开销
 
 pi 1.12.0（durable Added）：工具调用带 `caller: "model" | "tools"`，工具可只在程序
 （codemode 脚本 / 其它嵌套调用）读取时计算昂贵的 `structuredOutput`；模型侧结果不读它。
@@ -198,6 +207,10 @@ prux 现状：没有 `ToolExecutionApi`，`src/core/agent_session.rs:842` 把每
 `powershell.rs:232` 无论调用方是谁都会调用 `read_full_output`（可能读 1 MiB 完整日志文件）。
 🆕 收益仅在超大输出时省一次文件读；如要跟，按调用方（模型直调 vs codemode/嵌套调用）决定
 是否填充 `structured_content` 即可，无需复刻 durable 的 API 命名。
+
+**已实现**：新增 `tools::index::ToolCaller`（`Model` / `Tools`）。`Agent::execute_builtin_tool`
+按调用方透传：模型直调 `bash` / `powershell` 传 `Model`，不再调用 `read_full_output`
+构建 `structured_content`；`codemode` 与其它嵌套调用（`run_nested_tool`）传 `Tools`，行为不变。
 
 ---
 
@@ -238,14 +251,14 @@ prux 没有 chord，❌ 无动作。
 |---|---|
 | `ai`：Google AI Ultra 登录错误文案 `Please sign in again` | 1.1 🔧 |
 | `ai`：Google AI Ultra 粘贴地址改用 `authorizationCodeFromRedirect` | 1.2 ⚠️ |
-| `ai`：`providers/preferred`（`PREFERRED_PROVIDER_IDS` / `isPreferredProvider` / `compareProviders`） | 2.1 ⚠️（行为 1.11 已有，本轮仅导出） |
-| `ai`：device_code 事件 `verificationUriComplete` | 2.2 ⚠️（主要由 Radius 设置） |
+| `ai`：`providers/preferred`（`PREFERRED_PROVIDER_IDS` / `isPreferredProvider` / `compareProviders`） | 2.1 ✅ |
+| `ai`：device_code 事件 `verificationUriComplete` | 2.2 ✅ |
 | `coding-agent`：Google AI Ultra 过期/签到错误文案 | 1.1 🔧 |
 | `coding-agent`：Radius MCP 安装描述 | 四节 ❌ |
 | `coding-agent`：semver 7.8.6 ReDoS | 1.7 ✅ |
 | `coding-agent`：bash 超时计时从 `spawn()` 返回起算 | 1.3 ✅（prux 已实现，计时含 `spawn()` 耗时，可选微调） |
 | `durable`：`ExecutionError.exited` | 四节 ❌（prux 超时文案侧见 1.3/1.4） |
-| `durable`：`ToolExecutionApi.caller` | 2.3 🆕 |
+| `durable`：`ToolExecutionApi.caller` | 2.3 ✅ |
 | `durable`：bash/powershell `structuredOutput` 至多 1 MiB 或更高 `maxBytes`、`truncated` 语义 | 1.5 ⚠️（prux 已等价，恒为 1 MiB） |
 | `durable`：bash/powershell 超时补 shell 退出码与耗时 | 1.3 ✅ / 1.4 🔧（powershell 未做） |
 | `durable`：压缩摘要请求去掉 `maxTokens` 封顶 | 1.6 ✅ |

@@ -1,5 +1,5 @@
 //! 临时复现：prux bash 工具执行 make debug 的异常退出。
-use prux::core::tools::{BashSessionEnv, execute_bash_with_env};
+use prux::core::tools::{BashSessionEnv, ToolCaller, execute_bash_with_env};
 
 #[tokio::main]
 async fn main() {
@@ -13,6 +13,7 @@ async fn main() {
         None,
         None,
         &BashSessionEnv::default(),
+        ToolCaller::Tools,
     )
     .await;
     println!(

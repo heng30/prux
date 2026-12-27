@@ -229,12 +229,15 @@ impl DeviceCodeHandler for CopilotHandler {
             let verification_uri = get("verification_uri").ok_or_else(|| {
                 Error::msg("Invalid device code response: missing verification_uri")
             })?;
+            let verification_uri_complete =
+                get("verification_uri_complete").filter(|s| !s.is_empty());
             let num = |k: &str| json.get(k).and_then(|v| v.as_u64());
 
             Ok(DeviceInfo {
                 device_code,
                 user_code,
                 verification_uri,
+                verification_uri_complete,
                 interval_seconds: Some(
                     num("interval")
                         .unwrap_or(DEFAULT_POLL_INTERVAL_SECONDS)
@@ -741,6 +744,7 @@ mod mock_tests {
             device_code: info.device_code,
             user_code: info.user_code,
             verification_uri: info.verification_uri,
+            verification_uri_complete: info.verification_uri_complete,
             step: DeviceStep::Polling,
             ..DeviceFlow::default()
         };

@@ -27,9 +27,9 @@ pub use edit::{execute_edit, preview_edit_diff};
 pub use find::execute_find;
 pub use grep::execute_grep;
 pub use index::{
-    ToolDef, ToolError, ToolExecutionMode, ToolResult, ToolResultAttachment, all_tool_names,
-    apply_prepare_arguments, is_builtin_tool_name, resolve_tool_path, tool_def, tool_defs,
-    tool_execution_mode, validate_tool_arguments,
+    ToolCaller, ToolDef, ToolError, ToolExecutionMode, ToolResult, ToolResultAttachment,
+    all_tool_names, apply_prepare_arguments, is_builtin_tool_name, resolve_tool_path, tool_def,
+    tool_defs, tool_execution_mode, validate_tool_arguments,
 };
 pub use ls::execute_ls;
 pub use operations::{DefaultToolOperations, ToolOperations, ToolStat};

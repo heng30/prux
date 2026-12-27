@@ -352,6 +352,7 @@ async fn device_init(st: &mut App, mut oauth: OAuthLogin) -> bool {
                 flow.device_code = info.device_code;
                 flow.user_code = info.user_code;
                 flow.verification_uri = info.verification_uri;
+                flow.verification_uri_complete = info.verification_uri_complete;
                 flow.poller = Some(DeviceCodePoller::new(
                     info.interval_seconds,
                     info.expires_in_seconds,

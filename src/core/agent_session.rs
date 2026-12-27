@@ -3043,6 +3043,7 @@ impl Agent {
                         supports_images,
                         bash_env,
                         self.model.image_resize,
+                        tools::ToolCaller::Model,
                     )
                     .await
                 } else {
@@ -3612,6 +3613,7 @@ impl Agent {
         model_supports_images: bool,
         bash_env: Option<tools::BashSessionEnv>,
         image_resize: ImageResizeLimits,
+        caller: tools::ToolCaller,
     ) -> std::result::Result<tools::ToolResult, tools::ToolError> {
         match name {
             "read" => {
@@ -3677,7 +3679,8 @@ impl Agent {
                         tools::ToolError("powershell tool is missing command argument".to_string())
                     })?;
                 let timeout = arguments.get("timeout").and_then(|v| v.as_f64());
-                let out = tools::execute_powershell(command, timeout, cwd, on_bash_chunk).await;
+                let out =
+                    tools::execute_powershell(command, timeout, cwd, on_bash_chunk, caller).await;
                 if out.cancelled || out.timed_out {
                     Err(tools::ToolError(out.text))
                 } else {
@@ -3712,12 +3715,20 @@ impl Agent {
                             Some(&id),
                             on_bash_chunk,
                             &env,
+                            caller,
                         )
                         .await
                     }
                     None => {
-                        tools::execute_bash_with(command, timeout, cwd, Some(&id), on_bash_chunk)
-                            .await
+                        tools::execute_bash_with(
+                            command,
+                            timeout,
+                            cwd,
+                            Some(&id),
+                            on_bash_chunk,
+                            caller,
+                        )
+                        .await
                     }
                 };
                 if out.cancelled || out.timed_out {
@@ -4363,6 +4374,7 @@ async fn run_nested_tool(
             supports_images,
             None,
             tpl.model.image_resize,
+            tools::ToolCaller::Tools,
         )
         .await
     } else {
@@ -4650,6 +4662,7 @@ fn execute_one(
                 model_supports_images,
                 None,
                 tpl.model.image_resize,
+                tools::ToolCaller::Model,
             )
             .await
         } else {

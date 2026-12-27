@@ -755,10 +755,12 @@ impl App {
         self.dirty = true;
     }
 
-    /// 登录面板上空 Enter 的确认对象：设备码流给出 `(user_code, verification_uri)`，
+    /// 登录面板上空 Enter 的确认对象：设备码流给出 `(user_code, 打开浏览器的链接)`，
     /// 其余情况为 `None`（`None` 时走「取消登录」的旧语义）。抽出来是为了能不起浏览器就测。
     fn login_oauth_device_confirm(&self) -> Option<(String, String)> {
-        self.oauth_login.as_ref().and_then(|o| o.device_code_info())
+        let oauth = self.oauth_login.as_ref()?;
+        let (code, _) = oauth.device_code_info()?;
+        Some((code, oauth.device_code_link()?))
     }
 
     /// 设备码登录的确认动作：开浏览器 + 复制 `user_code`（两步都是 best-effort，

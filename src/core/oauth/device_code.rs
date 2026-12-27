@@ -122,8 +122,10 @@ pub struct DeviceInfo {
     pub device_code: String,
     /// 展示给用户的短码（如 AB-1234）
     pub user_code: String,
-    /// 展示给用户的验证 URI（优先 verification_uri_complete）
+    /// 展示给用户的验证 URI（不含 user_code）
     pub verification_uri: String,
+    /// 把 user_code 拼进地址的完整验证链接（RFC 8628 可选；None = 服务器未提供）
+    pub verification_uri_complete: Option<String>,
     /// 服务器建议轮询间隔（省略用 5s）
     pub interval_seconds: Option<u64>,
     /// 设备码有效期（秒；省略用 15 分钟）
@@ -206,6 +208,8 @@ pub struct DeviceFlow {
     pub user_code: String,
     /// 展示给用户的验证 URI（Init 阶段为空）
     pub verification_uri: String,
+    /// 带 user_code 的完整验证链接；服务器未提供时为 None
+    pub verification_uri_complete: Option<String>,
     /// 轮询节奏控制；Init 阶段为 None（首次 tick 发起设备请求后填入）
     pub poller: Option<DeviceCodePoller>,
     /// 当前流程步骤
@@ -223,6 +227,7 @@ impl Default for DeviceFlow {
             device_code: String::new(),
             user_code: String::new(),
             verification_uri: String::new(),
+            verification_uri_complete: None,
             poller: None,
             step: DeviceStep::Init,
             prompt: String::new(),

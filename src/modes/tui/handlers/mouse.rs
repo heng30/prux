@@ -340,13 +340,16 @@ impl App {
             && let Some(oauth) = self.oauth_login.as_ref()
             && let Some(area) = self.panel_area
         {
-            // device-code 流：点击 Code / URI 区域 → 打开 verification_uri
+            // device-code 流：点击 Code / URI 区域 → 打开验证地址（优先带 user_code 的完整链接）
             // 布局：空(0) 标题(1) 空(2) Code(3) 空(4) URI(5..5+n) Ctrl(5+n)…
             if let Some((_, verification_uri)) = oauth.device_code_info() {
                 let n = tui::render::oauth_url_lines(&verification_uri, area.width as usize) as u16;
 
                 if mouse.row >= area.y + 6 && mouse.row < area.y + 6 + n {
-                    if webbrowser::open(&verification_uri).is_ok() {
+                    let open_url = oauth
+                        .device_code_link()
+                        .unwrap_or_else(|| verification_uri.clone());
+                    if webbrowser::open(&open_url).is_ok() {
                         self.push_msg(
                             "Opening login page in your browser...".to_string(),
                             MsgLevel::Info,

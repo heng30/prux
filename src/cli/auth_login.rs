@@ -203,6 +203,7 @@ async fn device_flow(login: &mut OAuthLogin, no_browser: bool) -> i32 {
     flow.device_code = info.device_code.clone();
     flow.user_code = info.user_code.clone();
     flow.verification_uri = info.verification_uri.clone();
+    flow.verification_uri_complete = info.verification_uri_complete.clone();
     let mut poller = DeviceCodePoller::new(
         info.interval_seconds,
         info.expires_in_seconds,
@@ -213,7 +214,12 @@ async fn device_flow(login: &mut OAuthLogin, no_browser: bool) -> i32 {
         "Open {} in your browser and enter the code: {}",
         info.verification_uri, info.user_code
     );
-    open_browser(&info.verification_uri, no_browser);
+    open_browser(
+        info.verification_uri_complete
+            .as_deref()
+            .unwrap_or(&info.verification_uri),
+        no_browser,
+    );
 
     loop {
         if poller.expired() {
