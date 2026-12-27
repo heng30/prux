@@ -104,14 +104,6 @@ pub async fn poll(st: &mut App) -> bool {
             return poll_device(st).await;
         }
         let parsed = oauth::parse_authorization_input(&input);
-        let Some(code) = parsed.code else {
-            st.push_msg(
-                "Invalid authorization code or URL".to_string(),
-                MsgLevel::Warning,
-            );
-            st.dirty = true;
-            return false;
-        };
         let verifier = match &oauth.kind {
             LoginKind::AuthorizeCode { verifier, .. }
             | LoginKind::AuthorizeCopyCode { verifier, .. } => verifier.clone(),
@@ -124,7 +116,32 @@ pub async fn poll(st: &mut App) -> bool {
             _ => String::new(),
         };
         let redirect = oauth.redirect_uri_override();
-        let state = parsed.state.unwrap_or(verifier.clone());
+        let provider_name = oauth.provider_name.clone();
+        let had_error = parsed.error.is_some();
+        let (code, state) = match oauth::validate_authorization_input(
+            &parsed,
+            &provider_name,
+            &expected,
+            &verifier,
+        ) {
+            Ok(v) => v,
+            Err(msg) => {
+                st.push_msg(
+                    msg,
+                    if had_error {
+                        MsgLevel::Error
+                    } else {
+                        MsgLevel::Warning
+                    },
+                );
+                st.dirty = true;
+                if had_error {
+                    cancel(st);
+                    return true;
+                }
+                return false;
+            }
+        };
         return finish(
             st,
             code,
@@ -393,7 +410,7 @@ async fn finish(
 
     // 授权码流 state 校验（expected_state 空表示不校验，如 OpenRouter）
     if !expected_state.is_empty() && state != expected_state {
-        st.push_msg("OAuth state mismatch".to_string(), MsgLevel::Error);
+        st.push_msg("State mismatch".to_string(), MsgLevel::Error);
         st.dirty = true;
         return true;
     }

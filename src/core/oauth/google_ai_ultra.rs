@@ -303,7 +303,7 @@ fn token_error(prefix: &str, response: &TokenResponse) -> Error {
 
 /// 登录已失效时的统一文案（Google 把这两种列为终态：授权过期或被撤销、客户端不再被允许）。
 const SIGN_IN_AGAIN: &str =
-    "Your Google AI Ultra plan sign-in is no longer valid. Run /login to sign in again.";
+    "Your Google AI Ultra plan sign-in is no longer valid. Please sign in again.";
 
 /// 校验 ID token 的 issuer / audience / nonce / 有效期。
 ///

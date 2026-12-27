@@ -5,12 +5,13 @@ use crate::{
         OnChunkCallback,
         bash::{
             BashOutcome, BashOutputCollector, BashStructuredOutput, STRUCTURED_OUTPUT_MAX_BYTES,
+            append_status,
         },
         index::{ToolError, ToolResult},
     },
     utils::{
         paths,
-        process::HideConsole,
+        process::{HideConsole, kill_process_tree},
         truncate::{self, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES},
     },
 };
@@ -128,12 +129,13 @@ pub async fn execute_powershell(
         Ok(c) => c,
         Err(e) => return fail(format!("Failed to execute command: {}", e)),
     };
+    let started_at = Instant::now();
+    let pid = child.id().unwrap_or(0);
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
     let mut collector = BashOutputCollector::new();
-    let started_at = Instant::now();
 
-    let collect = async {
+    let mut collect = Box::pin(async {
         let mut bufs: Vec<Box<dyn tokio::io::AsyncRead + Unpin + Send>> = Vec::new();
         if let Some(o) = stdout.take() {
             bufs.push(Box::new(o));
@@ -172,22 +174,46 @@ pub async fn execute_powershell(
 
             collector.push(&text);
         }
-    };
+    });
 
     let mut timed_out = false;
-    let status = match timeout {
-        Some(t) => match tokio::time::timeout(Duration::from_secs_f64(t), child.wait()).await {
-            Ok(s) => s.ok(),
-            Err(_) => {
-                timed_out = true;
-                _ = child.kill().await;
-                _ = child.wait().await;
-                None
+    // 超时是整段截止点：shell 已退出但后台进程仍占着输出管道时，也要在截止点收尾。
+    let deadline = timeout.map(|t| started_at + Duration::from_secs_f64(t));
+    let mut status = None;
+    match deadline {
+        Some(deadline) => {
+            match tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), child.wait())
+                .await
+            {
+                Ok(s) => status = s.ok(),
+                Err(_) => {
+                    timed_out = true;
+                    kill_process_tree(pid);
+                    _ = child.wait().await;
+                }
             }
-        },
-        None => child.wait().await.ok(),
-    };
-    collect.await;
+        }
+        None => status = child.wait().await.ok(),
+    }
+    let shell_exit = status.as_ref().map(|s| (s.code(), started_at.elapsed()));
+
+    // 管道收尾同样受截止点约束
+    match deadline {
+        Some(deadline) => {
+            if tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), collect.as_mut())
+                .await
+                .is_err()
+            {
+                timed_out = true;
+                kill_process_tree(pid);
+                collect.as_mut().await;
+            }
+        }
+        None => {
+            collect.as_mut().await;
+        }
+    }
+    drop(collect);
     let exit_code = status.and_then(|s| s.code());
 
     // 输出收集：末段 + 截断（复用 bash 收集器的构建逻辑）
@@ -215,13 +241,21 @@ pub async fn execute_powershell(
 
     let cancelled = false;
     if timed_out {
-        output_text = format!(
-            "{}\n\nCommand timed out after {} seconds",
-            output_text,
-            timeout.unwrap_or(0.0) as i64
-        );
+        let timeout_secs = timeout.unwrap_or(0.0);
+        let mut status_line = format!("Command timed out after {} seconds", timeout_secs as i64);
+        // shell 在截止点之前就已退出：把真实结果与「后台进程还在写」一起说清楚
+        if let Some((Some(code), after)) = shell_exit
+            && after < Duration::from_secs_f64(timeout_secs)
+        {
+            let after = (after.as_secs_f64() * 10.0).round() / 10.0;
+            status_line.push_str(&format!(
+                ". The shell exited with code {} after {} seconds, but background processes it started kept writing output until the timeout.",
+                code, after
+            ));
+        }
+        output_text = append_status(&output_text, &status_line);
     } else if let Some(code) = exit_code.filter(|c| *c != 0) {
-        output_text = format!("{}\n\nCommand exited with code {}", output_text, code);
+        output_text = append_status(&output_text, &format!("Command exited with code {}", code));
     }
 
     if output_text.is_empty() {

@@ -440,11 +440,11 @@ pub async fn execute_bash_with_env(
         return fail(e.0);
     }
 
-    let started_at = Instant::now();
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return fail(format!("Failed to execute command: {}", e)),
     };
+    let started_at = Instant::now();
 
     let pid = child.id().unwrap_or(0) as i32;
     let stdout = child.stdout.take();
@@ -641,7 +641,7 @@ pub async fn execute_bash(
 }
 
 /// 把状态行接到输出末尾：无输出时直接作为正文，否则用空行分隔。
-fn append_status(output: &str, status: &str) -> String {
+pub(crate) fn append_status(output: &str, status: &str) -> String {
     if output.is_empty() {
         status.to_string()
     } else {

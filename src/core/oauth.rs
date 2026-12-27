@@ -440,11 +440,32 @@ pub struct AuthorizationInput {
     pub state: Option<String>,
     /// 动态注册签发的 client id（openai 回调 URL 带）
     pub client_id: Option<String>,
+    /// provider 授权的错误码（如 `access_denied`）
+    pub error: Option<String>,
+    /// provider 授权的错误说明（`error_description`）
+    pub error_description: Option<String>,
+}
+
+/// 解析 query 串（`k=v&...`）里的授权字段。
+fn parse_authorization_query(query: &str, out: &mut AuthorizationInput) {
+    for kv in query.split('&').filter(|s| !s.is_empty()) {
+        if let Some((k, v)) = kv.split_once('=') {
+            let decoded = || http::url_decode(v).unwrap_or_default();
+            match k {
+                "code" => out.code = Some(decoded()),
+                "state" => out.state = Some(decoded()),
+                "client_id" => out.client_id = Some(decoded()),
+                "error" => out.error = Some(decoded()),
+                "error_description" => out.error_description = Some(decoded()),
+                _ => {}
+            }
+        }
+    }
 }
 
 /// 解析手动粘贴的授权码/回调 URL。
 ///
-/// 支持：完整回调 URL（取 query 中的 code/state/client_id）、
+/// 支持：完整回调 URL（取 query 中的 code/state/client_id/error/error_description）、
 /// `code#state`、`code=..&state=..`、以及裸 code。
 pub fn parse_authorization_input(input: &str) -> AuthorizationInput {
     let value = input.trim();
@@ -455,17 +476,7 @@ pub fn parse_authorization_input(input: &str) -> AuthorizationInput {
     if value.contains("://") {
         let (_, query) = value.split_once('?').unwrap_or((value, ""));
         let mut out = AuthorizationInput::default();
-        for kv in query.split('&').filter(|s| !s.is_empty()) {
-            if let Some((k, v)) = kv.split_once('=') {
-                let decoded = || http::url_decode(v).unwrap_or_default();
-                match k {
-                    "code" => out.code = Some(decoded()),
-                    "state" => out.state = Some(decoded()),
-                    "client_id" => out.client_id = Some(decoded()),
-                    _ => {}
-                }
-            }
-        }
+        parse_authorization_query(query, &mut out);
         return out;
     }
 
@@ -476,28 +487,54 @@ pub fn parse_authorization_input(input: &str) -> AuthorizationInput {
             code: Some(code.to_string()),
             state: Some(state.to_string()),
             client_id: None,
+            error: None,
+            error_description: None,
         };
     }
-    if value.contains("code=") {
+    if value.contains("code=") || value.contains("error=") {
         let mut out = AuthorizationInput::default();
-        for kv in value.split('&').filter(|s| !s.is_empty()) {
-            if let Some((k, v)) = kv.split_once('=') {
-                let decoded = || http::url_decode(v).unwrap_or_default();
-                match k {
-                    "code" => out.code = Some(decoded()),
-                    "state" => out.state = Some(decoded()),
-                    "client_id" => out.client_id = Some(decoded()),
-                    _ => {}
-                }
-            }
-        }
+        parse_authorization_query(value, &mut out);
         return out;
     }
     AuthorizationInput {
         code: Some(value.to_string()),
         state: None,
         client_id: None,
+        error: None,
+        error_description: None,
     }
+}
+
+/// 校验手动粘贴/回调解析出的授权输入并取出授权码与 state。
+///
+/// `provider_name`：错误文案中的授权方名称（如 `Google AI Ultra plan`）；
+/// `expected_state`：非空时要求 state 与之一致（空串 = 不校验，如 OpenRouter）；
+/// `fallback_state`：输入未带 state 时使用的值（裸 code 粘贴的兼容行为）。
+///
+/// 返回 `Err`：state 不符（`State mismatch`）、provider 授权错误
+/// （`{provider} authorization failed: <error_description 或 error>`）、缺授权码
+/// （`Missing authorization code`）。
+pub fn validate_authorization_input(
+    input: &AuthorizationInput,
+    provider_name: &str,
+    expected_state: &str,
+    fallback_state: &str,
+) -> std::result::Result<(String, String), String> {
+    let state = input
+        .state
+        .clone()
+        .unwrap_or_else(|| fallback_state.to_string());
+    if !expected_state.is_empty() && state != expected_state {
+        return Err("State mismatch".to_string());
+    }
+    if let Some(error) = input.error.as_deref() {
+        let detail = input.error_description.as_deref().unwrap_or(error);
+        return Err(format!("{provider_name} authorization failed: {detail}"));
+    }
+    let Some(code) = input.code.clone() else {
+        return Err("Missing authorization code".to_string());
+    };
+    Ok((code, state))
 }
 
 /// 登录流程类型：授权码（PKCE）+ 回调 / device-code 轮询
@@ -830,6 +867,56 @@ mod tests {
         let input = parse_authorization_input("  ");
         assert!(input.code.is_none());
         assert!(input.state.is_none());
+        // 回调 URL 携带 provider 的授权错误
+        let input = parse_authorization_input(
+            "http://127.0.0.1:53692/callback?error=access_denied&error_description=User+denied&state=s1",
+        );
+        assert_eq!(input.error.as_deref(), Some("access_denied"));
+        assert_eq!(input.error_description.as_deref(), Some("User denied"));
+        assert_eq!(input.state.as_deref(), Some("s1"));
+        assert!(input.code.is_none());
+        // query 串形式的授权错误
+        let input = parse_authorization_input("error=access_denied&error_description=User+denied");
+        assert_eq!(input.error.as_deref(), Some("access_denied"));
+        assert_eq!(input.error_description.as_deref(), Some("User denied"));
+    }
+
+    #[test]
+    fn validates_authorization_input() {
+        // provider 授权错误优先于缺码，错误文案带 provider 名与 error_description
+        let input = parse_authorization_input(
+            "http://127.0.0.1:53692/callback?error=access_denied&error_description=User+denied&state=s1",
+        );
+        assert_eq!(
+            validate_authorization_input(&input, "Google AI Ultra plan", "s1", ""),
+            Err("Google AI Ultra plan authorization failed: User denied".to_string())
+        );
+        // 没有 error_description 时退回 error 本身
+        let input = parse_authorization_input(
+            "http://127.0.0.1:53692/callback?error=access_denied&state=s1",
+        );
+        assert_eq!(
+            validate_authorization_input(&input, "Google AI Ultra plan", "s1", ""),
+            Err("Google AI Ultra plan authorization failed: access_denied".to_string())
+        );
+        // state 不符
+        let input = parse_authorization_input("code1#bad-state");
+        assert_eq!(
+            validate_authorization_input(&input, "Anthropic", "state1", ""),
+            Err("State mismatch".to_string())
+        );
+        // 缺授权码（错误 URL 已由上面的 error 分支覆盖，这里用空输入）
+        let input = parse_authorization_input("");
+        assert_eq!(
+            validate_authorization_input(&input, "Anthropic", "", ""),
+            Err("Missing authorization code".to_string())
+        );
+        // 合法输入，state 缺省由 fallback 补齐
+        let input = parse_authorization_input("qqqq-cccc");
+        assert_eq!(
+            validate_authorization_input(&input, "Anthropic", "verifier1", "verifier1"),
+            Ok(("qqqq-cccc".to_string(), "verifier1".to_string()))
+        );
     }
 
     #[test]

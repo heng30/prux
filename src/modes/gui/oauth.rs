@@ -178,10 +178,15 @@ async fn step(login: &mut OAuthLogin, events: &Sender<OauthEvent>) -> Step {
         }
 
         let parsed = oauth::parse_authorization_input(&text);
-        let Some(code) = parsed.code else {
-            return Step::Done(Err("Invalid authorization code or URL".to_string()));
+        let (code, state) = match oauth::validate_authorization_input(
+            &parsed,
+            &provider_name,
+            &expected_state,
+            &verifier,
+        ) {
+            Ok(v) => v,
+            Err(msg) => return Step::Done(Err(msg)),
         };
-        let state = parsed.state.unwrap_or_else(|| verifier.clone());
         return exchange(
             &provider_id,
             &code,
@@ -305,7 +310,7 @@ async fn exchange(
     redirect_uri: Option<&str>,
 ) -> Step {
     if !expected_state.is_empty() && state != expected_state {
-        return Step::Done(Err("OAuth state mismatch".to_string()));
+        return Step::Done(Err("State mismatch".to_string()));
     }
     match oauth::exchange_login(
         provider_id,

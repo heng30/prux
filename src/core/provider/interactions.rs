@@ -40,16 +40,26 @@ fn endpoint(model: &ModelConfig) -> String {
     )
 }
 
-/// 429 的计划额度分类：Google 用同一个状态码下发「模型不在计划内」与「额度用尽」，
-/// 文案相同、处置完全不同，所以在这里分开说清楚。
+/// 计划接口的错误分类提示：401 / 403（权限范围不足）提示重新登录；
+/// 429 用同一个状态码下发「模型不在计划内」与「额度用尽」，文案相同、处置完全不同，
+/// 所以在这里分开说清楚。
 ///
 /// 命中时返回一句前缀（拼在原响应体前面），未命中返回 `None`（保持原样交给上层）。
 fn plan_limit_hint(status: reqwest::StatusCode, body: &str) -> Option<&'static str> {
+    let lower = body.to_ascii_lowercase();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Some("Please sign in again.");
+    }
+    if status == reqwest::StatusCode::FORBIDDEN
+        && (lower.contains("access_token_scope_insufficient")
+            || lower.contains("insufficient authentication scopes"))
+    {
+        return Some("Please sign in again.");
+    }
     if status != reqwest::StatusCode::TOO_MANY_REQUESTS {
         return None;
     }
 
-    let lower = body.to_ascii_lowercase();
     if lower.contains("not-on-plan") || lower.contains("not_on_plan") {
         Some("this model is not included in the Google AI Ultra plan")
     } else if lower.contains("allowance") {
@@ -861,6 +871,7 @@ pub(crate) async fn stream(
     if !status.is_success() {
         let text = response.text().await.unwrap_or_default();
         let body = match plan_limit_hint(status, &text) {
+            Some(hint) if hint.ends_with('.') => format!("{hint} {}", truncate_for_error(&text)),
             Some(hint) => format!("{hint}: {}", truncate_for_error(&text)),
             None => truncate_for_error(&text),
         };
@@ -980,6 +991,33 @@ mod tests {
             plan_limit_hint(reqwest::StatusCode::BAD_REQUEST, "allowance"),
             None,
             "只有 429 才做这层分类"
+        );
+    }
+
+    /// 401 与 403 权限范围不足统一提示重新登录；其它 403 不误判。
+    #[test]
+    fn plan_limit_hint_classifies_sign_in_errors() {
+        assert_eq!(
+            plan_limit_hint(reqwest::StatusCode::UNAUTHORIZED, "{}"),
+            Some("Please sign in again.")
+        );
+        assert_eq!(
+            plan_limit_hint(
+                reqwest::StatusCode::FORBIDDEN,
+                r#"{"error":{"details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#
+            ),
+            Some("Please sign in again.")
+        );
+        assert_eq!(
+            plan_limit_hint(
+                reqwest::StatusCode::FORBIDDEN,
+                r#"{"error":{"message":"insufficient authentication scopes"}}"#
+            ),
+            Some("Please sign in again.")
+        );
+        assert_eq!(
+            plan_limit_hint(reqwest::StatusCode::FORBIDDEN, "permission denied"),
+            None
         );
     }
 }

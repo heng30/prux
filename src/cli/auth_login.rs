@@ -305,6 +305,7 @@ async fn authorize_flow(login: &mut oauth::OAuthLogin, no_browser: bool) -> i32 
                         code: Some(cr.code),
                         state: Some(cr.state),
                         client_id: cr.client_id,
+                        ..Default::default()
                     };
                     return finish(login, input, verifier, state, redirect_uri.as_deref()).await;
                 }
@@ -349,26 +350,20 @@ async fn finish(
     state: &str,
     redirect_uri: Option<&str>,
 ) -> i32 {
-    let AuthorizationInput {
-        code,
-        state: pasted_state,
-        client_id,
-    } = input;
-    let Some(code) = code else {
-        eprintln!("Error: could not find an authorization code in the input.");
-        return 1;
-    };
-    let pasted_state = pasted_state.unwrap_or_default();
-    if !state.is_empty() && pasted_state != state {
-        eprintln!("Error: OAuth state mismatch.");
-        return 1;
-    }
+    let (code, pasted_state) =
+        match oauth::validate_authorization_input(&input, &login.provider_name, state, "") {
+            Ok(v) => v,
+            Err(msg) => {
+                eprintln!("Error: {}", msg);
+                return 1;
+            }
+        };
     match oauth::exchange_login(
         &login.provider_id,
         &code,
         &pasted_state,
         verifier,
-        client_id.as_deref(),
+        input.client_id.as_deref(),
         redirect_uri,
     )
     .await
