@@ -426,7 +426,7 @@
     ],
     "cost": {
       "input": 1.5,
-      "output": 9,
+      "output": 7.5,
       "cacheRead": 0.15,
       "cacheWrite": 0
     },
@@ -666,7 +666,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 32768,
+    "maxTokens": 65536,
     "thinkingLevelMap": {
       "off": null,
       "minimal": null,
@@ -713,7 +713,7 @@
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
-    "maxTokens": 32768,
+    "maxTokens": 65536,
     "thinkingLevelMap": {
       "off": null,
       "minimal": null,

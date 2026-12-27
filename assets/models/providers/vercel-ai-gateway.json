@@ -4789,8 +4789,8 @@
       "cacheRead": 0.05,
       "cacheWrite": 0
     },
-    "contextWindow": 1000000,
-    "maxTokens": 262144,
+    "contextWindow": 1048576,
+    "maxTokens": 1048576,
     "inputLimits": {
       "images": {
         "resize": {
@@ -5229,79 +5229,11 @@
     "cost": {
       "input": 0.95,
       "output": 4,
-      "cacheRead": 0.16,
-      "cacheWrite": 0
-    },
-    "contextWindow": 262000,
-    "maxTokens": 262000,
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  "moonshotai/kimi-k2.7-code": {
-    "id": "moonshotai/kimi-k2.7-code",
-    "name": "Kimi K2.7 Code",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 0.95,
-      "output": 4,
       "cacheRead": 0.19,
       "cacheWrite": 0
     },
-    "contextWindow": 256000,
-    "maxTokens": 32768,
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  "moonshotai/kimi-k2.7-code-highspeed": {
-    "id": "moonshotai/kimi-k2.7-code-highspeed",
-    "name": "Kimi K2.7 Code High Speed",
-    "api": "anthropic-messages",
-    "baseUrl": "https://ai-gateway.vercel.sh",
-    "provider": "vercel-ai-gateway",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "compat": {
-      "allowEmptySignature": true
-    },
-    "cost": {
-      "input": 1.9,
-      "output": 8,
-      "cacheRead": 0.38,
-      "cacheWrite": 0
-    },
     "contextWindow": 262144,
-    "maxTokens": 32768,
+    "maxTokens": 262144,
     "inputLimits": {
       "images": {
         "resize": {
@@ -5435,6 +5367,40 @@
       "output": 20,
       "cacheRead": 0.2,
       "cacheWrite": 5
+    },
+    "contextWindow": 1048576,
+    "maxTokens": 131072,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  "moonshotai/kimi-k3.2-flash": {
+    "id": "moonshotai/kimi-k3.2-flash",
+    "name": "Kimi K3.2 Flash",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 0.3,
+      "output": 1.2,
+      "cacheRead": 0.006,
+      "cacheWrite": 0.3
     },
     "contextWindow": 1048576,
     "maxTokens": 131072,
@@ -9979,13 +9945,13 @@
       "allowEmptySignature": true
     },
     "cost": {
-      "input": 0.417,
-      "output": 1.2505,
-      "cacheRead": 0.021,
+      "input": 0.834,
+      "output": 2.501,
+      "cacheRead": 0.042,
       "cacheWrite": 0
     },
-    "contextWindow": 1024000,
-    "maxTokens": 64000,
+    "contextWindow": 1048576,
+    "maxTokens": 131072,
     "inputLimits": {
       "images": {
         "resize": {
@@ -10018,7 +9984,7 @@
       "cacheRead": 0.003,
       "cacheWrite": 0
     },
-    "contextWindow": 1024000,
+    "contextWindow": 262144,
     "maxTokens": 64000,
     "inputLimits": {
       "images": {
@@ -10053,6 +10019,40 @@
     },
     "contextWindow": 1024000,
     "maxTokens": 64000,
+    "type": "chat"
+  },
+  "tencent/hy4.1-flash": {
+    "id": "tencent/hy4.1-flash",
+    "name": "Tencent Hy4.1 Flash",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 0.07,
+      "output": 0.281,
+      "cacheRead": 0.003,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1024000,
+    "maxTokens": 64000,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
     "type": "chat"
   },
   "thinkingmachines/inkling-2-mini": {
@@ -10145,6 +10145,86 @@
     },
     "contextWindow": 1000000,
     "maxTokens": 1000000,
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
+  "upstage/solar-mini-4.5": {
+    "id": "upstage/solar-mini-4.5",
+    "name": "Solar Mini 4.5",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 0.03,
+      "output": 0.12,
+      "cacheRead": 0.003,
+      "cacheWrite": 0
+    },
+    "contextWindow": 524288,
+    "maxTokens": 131072,
+    "type": "chat"
+  },
+  "upstage/solar-pro-4": {
+    "id": "upstage/solar-pro-4",
+    "name": "Solar Pro 4",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 0.15,
+      "output": 0.6,
+      "cacheRead": 0.03,
+      "cacheWrite": 0
+    },
+    "contextWindow": 524288,
+    "maxTokens": 131072,
+    "type": "chat"
+  },
+  "vercel/auto": {
+    "id": "vercel/auto",
+    "name": "Auto",
+    "api": "anthropic-messages",
+    "baseUrl": "https://ai-gateway.vercel.sh",
+    "provider": "vercel-ai-gateway",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "compat": {
+      "allowEmptySignature": true
+    },
+    "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "contextWindow": 872000,
+    "maxTokens": 128000,
     "inputLimits": {
       "images": {
         "resize": {

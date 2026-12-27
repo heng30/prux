@@ -326,6 +326,29 @@
     },
     "type": "chat"
   },
+  "Motif-Technologies/Motif-3": {
+    "id": "Motif-Technologies/Motif-3",
+    "name": "Motif 3",
+    "api": "openai-completions",
+    "provider": "huggingface",
+    "baseUrl": "https://router.huggingface.co/v1",
+    "reasoning": true,
+    "input": [
+      "text"
+    ],
+    "cost": {
+      "input": 0.3,
+      "output": 1.2,
+      "cacheRead": 0.06,
+      "cacheWrite": 0
+    },
+    "contextWindow": 262144,
+    "maxTokens": 262144,
+    "compat": {
+      "supportsStrictMode": true
+    },
+    "type": "chat"
+  },
   "PrimeIntellect/INTELLECT-4": {
     "id": "PrimeIntellect/INTELLECT-4",
     "name": "INTELLECT-4",
@@ -392,8 +415,8 @@
       "text"
     ],
     "cost": {
-      "input": 0.12,
-      "output": 0.24,
+      "input": 0.17,
+      "output": 0.34,
       "cacheRead": 0,
       "cacheWrite": 0
     },
@@ -813,9 +836,9 @@
       "image"
     ],
     "cost": {
-      "input": 0.073,
-      "output": 0.108,
-      "cacheRead": 0.066,
+      "input": 0.085,
+      "output": 0.125,
+      "cacheRead": 0.0765,
       "cacheWrite": 0
     },
     "contextWindow": 262144,
@@ -952,7 +975,7 @@
       "cacheRead": 0.018,
       "cacheWrite": 0
     },
-    "contextWindow": 1000000,
+    "contextWindow": 262144,
     "maxTokens": 131072,
     "compat": {
       "supportsStrictMode": true
@@ -1142,9 +1165,9 @@
       "image"
     ],
     "cost": {
-      "input": 0.25,
-      "output": 0.8,
-      "cacheRead": 0.05,
+      "input": 0.126,
+      "output": 0.252,
+      "cacheRead": 0.0027,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
@@ -1185,9 +1208,9 @@
       "image"
     ],
     "cost": {
-      "input": 0.387,
-      "output": 0.783,
-      "cacheRead": 0.00324,
+      "input": 0.3655,
+      "output": 0.7395,
+      "cacheRead": 0.00306,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
@@ -1363,7 +1386,7 @@
     "cost": {
       "input": 0.2156,
       "output": 0.6468,
-      "cacheRead": 0.00686,
+      "cacheRead": 0.0069,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
@@ -1403,8 +1426,8 @@
       "text"
     ],
     "cost": {
-      "input": 0.82655,
-      "output": 1.544,
+      "input": 0.89,
+      "output": 1.5069,
       "cacheRead": 0.2,
       "cacheWrite": 0
     },
@@ -1435,9 +1458,9 @@
       "text"
     ],
     "cost": {
-      "input": 0.55,
-      "output": 2,
-      "cacheRead": 0.3,
+      "input": 1.3,
+      "output": 2.6,
+      "cacheRead": 0.1,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
@@ -1468,9 +1491,9 @@
       "image"
     ],
     "cost": {
-      "input": 0.15,
-      "output": 0.2,
-      "cacheRead": 0.02,
+      "input": 0.05,
+      "output": 0.24,
+      "cacheRead": 0.018,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
@@ -1554,9 +1577,9 @@
       "image"
     ],
     "cost": {
-      "input": 0.035,
-      "output": 0.22,
-      "cacheRead": 0.001,
+      "input": 0.02,
+      "output": 0.1,
+      "cacheRead": 0.018,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
@@ -1665,9 +1688,9 @@
       "image"
     ],
     "cost": {
-      "input": 0.08,
-      "output": 0.22,
-      "cacheRead": 0.045,
+      "input": 0.0455,
+      "output": 0.221,
+      "cacheRead": 0.02275,
       "cacheWrite": 0
     },
     "contextWindow": 262144,
@@ -1699,9 +1722,9 @@
       "image"
     ],
     "cost": {
-      "input": 0.108,
-      "output": 0.324,
-      "cacheRead": 0.09,
+      "input": 0.069,
+      "output": 0.115,
+      "cacheRead": 0.034,
       "cacheWrite": 0
     },
     "contextWindow": 262144,
@@ -1902,9 +1925,9 @@
       "image"
     ],
     "cost": {
-      "input": 0.3,
-      "output": 1.2,
-      "cacheRead": 0.04,
+      "input": 0.25,
+      "output": 1.1,
+      "cacheRead": 0.035,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
@@ -2305,9 +2328,9 @@
       "image"
     ],
     "cost": {
-      "input": 1,
-      "output": 5,
-      "cacheRead": 0.1,
+      "input": 0.91,
+      "output": 4.925,
+      "cacheRead": 0.0793,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
@@ -2333,29 +2356,6 @@
           "jpegQuality": 80
         }
       }
-    },
-    "type": "chat"
-  },
-  "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16": {
-    "id": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
-    "name": "Nemotron 3 Nano 30B A3B",
-    "api": "openai-completions",
-    "provider": "huggingface",
-    "baseUrl": "https://router.huggingface.co/v1",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "cost": {
-      "input": 0.06,
-      "output": 0.24,
-      "cacheRead": 0.012,
-      "cacheWrite": 0
-    },
-    "contextWindow": 262144,
-    "maxTokens": 262144,
-    "compat": {
-      "supportsStrictMode": true
     },
     "type": "chat"
   },
@@ -2694,6 +2694,49 @@
     },
     "type": "chat"
   },
+  "tencent/Hy4.1-flash": {
+    "id": "tencent/Hy4.1-flash",
+    "name": "Hy4.1 flash",
+    "api": "openai-completions",
+    "provider": "huggingface",
+    "baseUrl": "https://router.huggingface.co/v1",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "cost": {
+      "input": 0.056,
+      "output": 0.2248,
+      "cacheRead": 0.0024,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1048576,
+    "maxTokens": 65536,
+    "compat": {
+      "supportsStrictMode": true
+    },
+    "thinkingLevelMap": {
+      "off": "none",
+      "minimal": null,
+      "low": null,
+      "medium": null,
+      "high": "high",
+      "xhigh": null,
+      "max": null
+    },
+    "inputLimits": {
+      "images": {
+        "resize": {
+          "maxWidth": 2000,
+          "maxHeight": 2000,
+          "maxBytes": 4718592,
+          "jpegQuality": 80
+        }
+      }
+    },
+    "type": "chat"
+  },
   "thinkingmachines/Inkling": {
     "id": "thinkingmachines/Inkling",
     "name": "Inkling",
@@ -2804,49 +2847,6 @@
     },
     "thinkingLevelMap": {
       "off": null,
-      "minimal": "minimal",
-      "low": "low",
-      "medium": "medium",
-      "high": "high",
-      "xhigh": null,
-      "max": "max"
-    },
-    "inputLimits": {
-      "images": {
-        "resize": {
-          "maxWidth": 2000,
-          "maxHeight": 2000,
-          "maxBytes": 4718592,
-          "jpegQuality": 80
-        }
-      }
-    },
-    "type": "chat"
-  },
-  "thinkingmachines/Inkling-Small": {
-    "id": "thinkingmachines/Inkling-Small",
-    "name": "Inkling Small",
-    "api": "openai-completions",
-    "provider": "huggingface",
-    "baseUrl": "https://router.huggingface.co/v1",
-    "reasoning": true,
-    "input": [
-      "text",
-      "image"
-    ],
-    "cost": {
-      "input": 0.45,
-      "output": 1.2,
-      "cacheRead": 0.1,
-      "cacheWrite": 0
-    },
-    "contextWindow": 524288,
-    "maxTokens": 524288,
-    "compat": {
-      "supportsStrictMode": true
-    },
-    "thinkingLevelMap": {
-      "off": "none",
       "minimal": "minimal",
       "low": "low",
       "medium": "medium",
@@ -3001,9 +3001,9 @@
       "text"
     ],
     "cost": {
-      "input": 0.0698,
-      "output": 1.32,
-      "cacheRead": 0,
+      "input": 0.4,
+      "output": 0.8,
+      "cacheRead": 0.03,
       "cacheWrite": 0
     },
     "contextWindow": 1048576,
@@ -3062,6 +3062,38 @@
           "jpegQuality": 80
         }
       }
+    },
+    "type": "chat"
+  },
+  "zai-org/GLM-5.4": {
+    "id": "zai-org/GLM-5.4",
+    "name": "GLM-5.4",
+    "api": "openai-completions",
+    "provider": "huggingface",
+    "baseUrl": "https://router.huggingface.co/v1",
+    "reasoning": true,
+    "input": [
+      "text"
+    ],
+    "cost": {
+      "input": 1.19,
+      "output": 3.74,
+      "cacheRead": 0.221,
+      "cacheWrite": 0
+    },
+    "contextWindow": 1048576,
+    "maxTokens": 131072,
+    "compat": {
+      "supportsStrictMode": true
+    },
+    "thinkingLevelMap": {
+      "off": null,
+      "minimal": null,
+      "low": "low",
+      "medium": null,
+      "high": "high",
+      "xhigh": null,
+      "max": "max"
     },
     "type": "chat"
   }
